@@ -729,9 +729,10 @@
       scene.fog = new THREE.FogExp2(0x040508, 0.045);
 
       const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 45);
-      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
       renderer.setSize(window.innerWidth, window.innerHeight);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      // Cap high-DPI rendering to prevent frame pacing drops.
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       renderer.shadowMap.enabled = false;
       container.appendChild(renderer.domElement);
 
@@ -1971,6 +1972,13 @@
         stepAccum: 0,
       };
 
+      // Reuse math objects inside the animation loop to avoid garbage
+      // collection pauses every frame.
+      const moveForward = new THREE.Vector3();
+      const moveRight = new THREE.Vector3();
+      const moveVector = new THREE.Vector3();
+      const cameraEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
       const keys = {};
       let isPointerLocked = false;
       let isMouseDragging = false;
@@ -2073,10 +2081,11 @@
       // Raycaster for interaction
       const raycaster = new THREE.Raycaster();
       raycaster.far = 2.6;
+      const raycastCenter = new THREE.Vector2(0, 0);
       let currentTarget = null;
 
       function updateRaycaster() {
-        raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+        raycaster.setFromCamera(raycastCenter, camera);
         const hits = raycaster.intersectObjects(interactables, false);
         const crosshair = document.getElementById('crosshair');
         const prompt = document.getElementById('interact-prompt');
@@ -2209,6 +2218,8 @@
       // 11. MAIN ANIMATION LOOP
       // =========================================================================
       let lastTime = performance.now();
+      let hudUpdateAccumulator = 0;
+      let raycastFrame = 0;
 
       function animate(now) {
         requestAnimationFrame(animate);
@@ -2235,21 +2246,21 @@
           if (keys['ArrowRight']) player.yaw -= 1.9 * dt;
 
           // WASD Movement
-          const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
-          const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
-          const move = new THREE.Vector3();
+          moveForward.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+          moveRight.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+          moveVector.set(0, 0, 0);
 
-          if (keys['KeyW'] || keys['ArrowUp']) move.add(forward);
-          if (keys['KeyS'] || keys['ArrowDown']) move.sub(forward);
-          if (keys['KeyD']) move.add(right);
-          if (keys['KeyA']) move.sub(right);
+          if (keys['KeyW'] || keys['ArrowUp']) moveVector.add(moveForward);
+          if (keys['KeyS'] || keys['ArrowDown']) moveVector.sub(moveForward);
+          if (keys['KeyD']) moveVector.add(moveRight);
+          if (keys['KeyA']) moveVector.sub(moveRight);
 
           let isMoving = false;
-          if (move.lengthSq() > 0) {
+          if (moveVector.lengthSq() > 0) {
             isMoving = true;
-            move.normalize().multiplyScalar(player.speed * dt);
-            const nx = player.pos.x + move.x;
-            const nz = player.pos.z + move.z;
+            moveVector.normalize().multiplyScalar(player.speed * dt);
+            const nx = player.pos.x + moveVector.x;
+            const nz = player.pos.z + moveVector.z;
             if (!collidesAt(nx, player.pos.z)) player.pos.x = nx;
             if (!collidesAt(player.pos.x, nz)) player.pos.z = nz;
           }
@@ -2270,17 +2281,24 @@
           camera.position.set(player.pos.x, player.pos.y + bobOffset, player.pos.z);
 
           // Apply yaw/pitch
-          const euler = new THREE.Euler(player.pitch, player.yaw, 0, 'YXZ');
-          camera.quaternion.setFromEuler(euler);
+          cameraEuler.set(player.pitch, player.yaw, 0, 'YXZ');
+          camera.quaternion.setFromEuler(cameraEuler);
 
-          // Update HUD clock & room
-          const secs = Math.floor(state.stageElapsed);
-          const mm = String(Math.floor(secs / 60)).padStart(2, '0');
-          const ss = String(secs % 60).padStart(2, '0');
-          document.getElementById('hud-clock').textContent = `00:${mm}:${ss}`;
-          document.getElementById('hud-room').textContent = `위치: ${getCurrentRoomName(player.pos.x, player.pos.z)}`;
+          // HUD text does not need to be rewritten at display refresh rate.
+          hudUpdateAccumulator += dt;
+          if (hudUpdateAccumulator >= 0.1) {
+            hudUpdateAccumulator = 0;
+            const secs = Math.floor(state.stageElapsed);
+            const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+            const ss = String(secs % 60).padStart(2, '0');
+            document.getElementById('hud-clock').textContent = `00:${mm}:${ss}`;
+            document.getElementById('hud-room').textContent = `위치: ${getCurrentRoomName(player.pos.x, player.pos.z)}`;
+          }
 
-          updateRaycaster();
+          // Keep interaction prompts responsive at 30Hz without raycasting
+          // against every interactable on every render frame.
+          raycastFrame = (raycastFrame + 1) % 2;
+          if (raycastFrame === 0) updateRaycaster();
         }
 
         renderer.render(scene, camera);
