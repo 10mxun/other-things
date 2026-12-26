@@ -66,6 +66,32 @@
       opacity: 1;
     }
 
+    #jumpscare-overlay {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle, rgba(120, 0, 0, 0.12), rgba(0, 0, 0, 0.96));
+      opacity: 0;
+      transform: scale(1.08);
+      z-index: 45;
+      transition: opacity 0.08s ease, transform 0.18s ease;
+    }
+    #jumpscare-overlay.active {
+      opacity: 1;
+      transform: scale(1);
+    }
+    #jumpscare-overlay span {
+      color: rgba(255, 235, 235, 0.9);
+      font-size: clamp(2rem, 8vw, 7rem);
+      font-weight: 900;
+      letter-spacing: 0.2em;
+      text-shadow: 0 0 18px rgba(255, 0, 0, 0.9), 0 0 48px rgba(0, 0, 0, 1);
+      transform: rotate(-4deg);
+    }
+
     /* Crosshair */
     #crosshair {
       pointer-events: none;
@@ -143,6 +169,7 @@
   <div id="game-container"></div>
   <div id="vignette"></div>
   <div id="fade-overlay"></div>
+  <div id="jumpscare-overlay"><span>뒤에 있다</span></div>
 
   <!-- Crosshair & Interaction Prompt -->
   <div id="crosshair" class="hidden"></div>
@@ -165,6 +192,8 @@
           <span id="hud-room">위치: 현관 / 복도</span>
           <span class="text-gray-600">|</span>
           <span id="hud-light" class="text-amber-300/90">점등: 없음</span>
+          <span class="text-gray-600">|</span>
+          <span id="hud-flashlight" class="text-blue-300/90">손전등: 켜짐</span>
         </div>
       </div>
 
@@ -213,6 +242,9 @@
         <p class="text-sm text-gray-400 mt-2">
           자정(00:00), 모든 불이 꺼진 평범한 가정집. 당신은 15단계의 밤을 무사히 넘겨야 합니다.
         </p>
+        <p class="text-xs text-red-200/70 mt-3 leading-relaxed">
+          최근 이 집에서 사람이 사라졌다는 신고가 접수되었습니다. 진짜 현상인지 누군가 꾸민 거짓말인지 확인하기 위해 경찰이 도착하기 전까지, 집 안의 이상을 기록하고 살아남으세요.
+        </p>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mb-6 text-xs sm:text-sm">
@@ -233,6 +265,7 @@
             <li>• <strong class="text-white">중복 없음:</strong> 한 게임에서 같은 이상현상은 반복되지 않습니다.</li>
             <li>• <strong class="text-white">이동 / 시점:</strong> WASD 이동, 마우스 시점 (또는 드래그 / 방향키)</li>
             <li>• <strong class="text-white">상호작용:</strong> <span class="px-1.5 py-0.5 rounded bg-white/10 text-white font-mono-tech text-xs">E</span> 또는 <span class="px-1.5 py-0.5 rounded bg-white/10 text-white text-xs">좌클릭</span></li>
+            <li>• <strong class="text-white">손전등:</strong> <span class="px-1.5 py-0.5 rounded bg-white/10 text-white font-mono-tech text-xs">F</span> 로 켜고 끕니다.</li>
           </ul>
         </div>
       </div>
@@ -1080,6 +1113,18 @@
         });
       }
 
+      let flashlightOn = true;
+      function toggleFlashlight() {
+        flashlightOn = !flashlightOn;
+        playerFlashlight.intensity = flashlightOn ? 0.42 : 0;
+        sound.playSwitchClick();
+        const indicator = document.getElementById('hud-flashlight');
+        if (indicator) {
+          indicator.textContent = `손전등: ${flashlightOn ? '켜짐' : '꺼짐'}`;
+          indicator.className = flashlightOn ? 'text-blue-300/90' : 'text-gray-500';
+        }
+      }
+
       // =========================================================================
       // 6. FURNITURE, PROPS & INTERACTIVE LEVER / FRONT DOOR
       // =========================================================================
@@ -1887,6 +1932,20 @@
             props.toiletLid.rotation.x = 0;
           }
         },
+        {
+          id: 'norm_lights', tier: 'normal', room: '현관 / 복도',
+          name: '집 안의 불이 켜졌다 꺼지며 누군가 지나간 그림자가 스침',
+          apply() {},
+          update(dt, t) {
+            const flicker = Math.sin(t * 19) > 0.2 ? 1.45 : 0.04;
+            roomLights.hallway.light.intensity = flicker;
+            roomLights.hallway.bulbMat.emissiveIntensity = flicker > 1 ? 1 : 0.08;
+          },
+          reset() {
+            roomLights.hallway.light.intensity = activeLightRoom === 'hallway' ? 1.45 : 0;
+            roomLights.hallway.bulbMat.emissiveIntensity = activeLightRoom === 'hallway' ? 1 : 0;
+          }
+        },
 
         // --- HARD (Stages 9-13): 7 anomalies ---
         {
@@ -1896,8 +1955,8 @@
             props.clockHourPivot.rotation.z = -Math.PI * 0.66;
           },
           update(dt, t) {
-            props.clockMinPivot.rotation.z = t * 5.5;
-            props.clockHourPivot.rotation.z = t * 0.8;
+            props.clockMinPivot.rotation.z = -t * 5.5;
+            props.clockHourPivot.rotation.z = -t * 0.8;
           },
           reset() {
             props.clockHourPivot.rotation.z = 0;
@@ -2103,6 +2162,8 @@
 
       function startNewGame() {
         sound.init();
+        flashlightOn = true;
+        playerFlashlight.intensity = 0.42;
         state.usedAnomalyIds.clear();
         state.safeHousesUsed = 0;
         state.totalElapsed = 0;
@@ -2219,7 +2280,20 @@
         isPointerLocked = document.pointerLockElement === renderer.domElement;
       });
 
+      function clearMovementKeys() {
+        Object.keys(keys).forEach((key) => { keys[key] = false; });
+      }
+
+      window.addEventListener('blur', clearMovementKeys);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) clearMovementKeys();
+      });
+
       window.addEventListener('keydown', (e) => {
+        if (e.code === 'ControlLeft' || e.code === 'ControlRight') {
+          clearMovementKeys();
+          return;
+        }
         keys[e.code] = true;
         if (e.code === 'Escape' && state.phase === 'playing') {
           state.phase = 'paused';
@@ -2231,6 +2305,8 @@
           requestPointerLockSafe();
         } else if (e.code === 'KeyE' && state.phase === 'playing') {
           tryInteract();
+        } else if (e.code === 'KeyF' && state.phase === 'playing') {
+          toggleFlashlight();
         }
       });
 
@@ -2299,7 +2375,7 @@
 
       // Raycaster for interaction
       const raycaster = new THREE.Raycaster();
-      raycaster.far = 2.6;
+      raycaster.far = 3.8;
       const raycastCenter = new THREE.Vector2(0, 0);
       let currentTarget = null;
 
@@ -2337,6 +2413,16 @@
         el.style.opacity = '1';
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 2200);
+      }
+
+      let jumpscareTimer = null;
+      function triggerJumpscare() {
+        if (state.phase !== 'playing') return;
+        const overlay = document.getElementById('jumpscare-overlay');
+        overlay.classList.add('active');
+        sound.playDreadPulse();
+        clearTimeout(jumpscareTimer);
+        jumpscareTimer = setTimeout(() => overlay.classList.remove('active'), 180);
       }
 
       function tryInteract() {
@@ -2409,6 +2495,11 @@
 
         const lightName = activeLightRoom ? ROOMS[activeLightRoom].name : '없음';
         document.getElementById('hud-light').textContent = `점등: ${lightName}`;
+        const flashlightEl = document.getElementById('hud-flashlight');
+        if (flashlightEl) {
+          flashlightEl.textContent = `손전등: ${flashlightOn ? '켜짐' : '꺼짐'}`;
+          flashlightEl.className = flashlightOn ? 'text-blue-300/90' : 'text-gray-500';
+        }
       }
 
       document.getElementById('btn-start').addEventListener('click', startNewGame);
@@ -2474,9 +2565,12 @@
           player.pitch += (player.targetPitch - player.pitch) * lookSmoothing;
 
           // Spawn anomaly strictly after 5.0 seconds
-          if (state.stageHasAnomaly && !state.activeAnomaly && state.pendingAnomaly && state.stageElapsed >= state.anomalySpawnTime) {
+          const currentRoomName = getCurrentRoomName(player.pos.x, player.pos.z);
+          const enteredAnomalyRoom = state.pendingAnomaly && currentRoomName === state.pendingAnomaly.room;
+          if (state.stageHasAnomaly && !state.activeAnomaly && state.pendingAnomaly && state.stageElapsed >= state.anomalySpawnTime && enteredAnomalyRoom) {
             state.activeAnomaly = state.pendingAnomaly;
             state.activeAnomaly.apply();
+            if (Math.random() < 0.45) triggerJumpscare();
           }
 
           // Update animated anomaly if active
