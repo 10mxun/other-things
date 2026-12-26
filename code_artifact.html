@@ -1,0 +1,2218 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>자정의 집 : 이상현상 감시</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;600;700;900&family=JetBrains+Mono:wght@400;700&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #050608;
+      color: #e5e7eb;
+      font-family: 'Noto Sans KR', sans-serif;
+    }
+
+    #game-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Subtle CRT / Horror Vignette */
+    #vignette {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(circle at center, transparent 48%, rgba(0, 0, 0, 0.72) 100%);
+      z-index: 10;
+    }
+
+    /* Screen transition fade */
+    #fade-overlay {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      background: #000;
+      opacity: 0;
+      transition: opacity 0.55s ease;
+      z-index: 40;
+    }
+    #fade-overlay.active {
+      opacity: 1;
+    }
+
+    /* Crosshair */
+    #crosshair {
+      pointer-events: none;
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.75);
+      box-shadow: 0 0 6px rgba(0, 0, 0, 0.9);
+      transition: width 0.14s ease, height 0.14s ease, background 0.14s ease, border 0.14s ease;
+      z-index: 20;
+    }
+    #crosshair.interactable {
+      width: 18px;
+      height: 18px;
+      background: rgba(239, 68, 68, 0.25);
+      border: 2px solid rgba(248, 113, 113, 0.95);
+    }
+
+    /* Interaction Prompt */
+    #interact-prompt {
+      pointer-events: none;
+      position: fixed;
+      top: calc(50% + 24px);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 20;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+    #interact-prompt.visible {
+      opacity: 1;
+    }
+
+    /* Custom Horror Button */
+    .btn-horror {
+      background: linear-gradient(180deg, #991b1b 0%, #5c0f0f 100%);
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      box-shadow: 0 8px 24px rgba(153, 27, 27, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+      transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+    }
+    .btn-horror:hover {
+      filter: brightness(1.15);
+      transform: translateY(-1px);
+      box-shadow: 0 12px 28px rgba(185, 28, 28, 0.55);
+    }
+    .btn-horror:active {
+      transform: translateY(1px);
+    }
+
+    .btn-secondary {
+      background: rgba(31, 41, 55, 0.85);
+      border: 1px solid rgba(156, 163, 175, 0.3);
+      transition: background 0.15s ease, transform 0.15s ease;
+    }
+    .btn-secondary:hover {
+      background: rgba(55, 65, 81, 0.95);
+      transform: translateY(-1px);
+    }
+
+    @keyframes pulseSlow {
+      0%, 100% { opacity: 0.75; }
+      50% { opacity: 1; }
+    }
+    .animate-pulse-slow {
+      animation: pulseSlow 2.6s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D Viewport -->
+  <div id="game-container"></div>
+  <div id="vignette"></div>
+  <div id="fade-overlay"></div>
+
+  <!-- Crosshair & Interaction Prompt -->
+  <div id="crosshair" class="hidden"></div>
+  <div id="interact-prompt" class="px-4 py-2 rounded-xl bg-black/75 border border-white/15 backdrop-blur-sm text-center shadow-xl">
+    <div id="interact-title" class="text-sm font-semibold text-white"></div>
+    <div id="interact-sub" class="text-xs text-red-300/90 mt-0.5"></div>
+  </div>
+
+  <!-- Minimal In-Game HUD -->
+  <div id="hud" class="hidden fixed inset-0 pointer-events-none z-20 p-4 sm:p-5 flex flex-col justify-between">
+    <!-- Top Bar -->
+    <div class="flex items-start justify-between gap-3">
+      <!-- Left: Stage & Difficulty -->
+      <div class="bg-black/60 backdrop-blur-md border border-white/10 rounded-xl px-4 py-2.5 shadow-lg">
+        <div class="flex items-center gap-2.5">
+          <span id="hud-stage" class="text-base sm:text-lg font-bold tracking-wide text-white">단계 1 / 15</span>
+          <span id="hud-diff" class="text-xs font-bold px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">쉬움</span>
+        </div>
+        <div class="flex items-center gap-3 mt-1 text-xs text-gray-300">
+          <span id="hud-room">위치: 현관 / 복도</span>
+          <span class="text-gray-600">|</span>
+          <span id="hud-light" class="text-amber-300/90">점등: 없음</span>
+        </div>
+      </div>
+
+      <!-- Right: Clock & Mute -->
+      <div class="flex items-center gap-2 pointer-events-auto">
+        <div class="bg-black/60 backdrop-blur-md border border-white/10 rounded-xl px-3.5 py-2 text-right shadow-lg">
+          <div id="hud-clock" class="font-mono-tech text-base sm:text-lg font-bold text-red-400 tracking-wider">00:00:00</div>
+          <div id="hud-status-hint" class="text-[11px] text-gray-400">자정 감시 중</div>
+        </div>
+        <button id="btn-mute" title="음소거 전환" class="p-2.5 rounded-xl bg-black/60 hover:bg-black/80 border border-white/15 text-gray-200 transition">
+          <svg id="icon-sound-on" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5z"></path>
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"></path>
+          </svg>
+          <svg id="icon-sound-off" class="w-5 h-5 hidden text-red-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5z"></path>
+            <path stroke-linecap="round" stroke-linejoin="round" d="M23 9l-6 6M17 9l6 6"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Bottom Bar: Subtle Controls Hint + Toast -->
+    <div class="flex flex-col items-center gap-2">
+      <div id="toast-msg" class="opacity-0 transition-opacity duration-300 px-4 py-2 rounded-xl bg-red-950/85 border border-red-500/40 text-red-200 text-xs sm:text-sm font-medium shadow-lg">
+      </div>
+      <div class="bg-black/50 backdrop-blur-sm border border-white/10 rounded-full px-4 py-1.5 text-[11px] sm:text-xs text-gray-400">
+        <span class="text-gray-200 font-semibold">WASD</span> 이동 ·
+        <span class="text-gray-200 font-semibold">마우스</span> 시점 (클릭 시 고정) ·
+        <span class="text-gray-200 font-semibold">E / 좌클릭</span> 상호작용 ·
+        <span class="text-gray-200 font-semibold">ESC</span> 일시정지
+      </div>
+    </div>
+  </div>
+
+  <!-- START SCREEN -->
+  <div id="screen-start" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-gradient-to-b from-black/90 via-[#0a0c12]/92 to-black/95 backdrop-blur-sm overflow-y-auto">
+    <div class="w-full max-w-2xl bg-[#10131c]/90 border border-white/10 rounded-2xl p-6 sm:p-8 shadow-2xl my-auto">
+      <div class="text-center mb-6">
+        <div class="inline-block px-3 py-1 rounded-full bg-red-950/80 border border-red-500/30 text-red-400 text-xs font-semibold tracking-widest mb-3">
+          MIDNIGHT ANOMALY WATCH · 3D FIRST-PERSON HORROR
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-black tracking-tight text-white">
+          자정의 집 <span class="text-red-500">:</span> 이상현상 감시
+        </h1>
+        <p class="text-sm text-gray-400 mt-2">
+          자정(00:00), 모든 불이 꺼진 평범한 가정집. 당신은 15단계의 밤을 무사히 넘겨야 합니다.
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mb-6 text-xs sm:text-sm">
+        <div class="bg-black/40 border border-white/10 rounded-xl p-4">
+          <h3 class="font-bold text-red-400 mb-2">핵심 규칙</h3>
+          <ul class="space-y-1.5 text-gray-300 leading-relaxed">
+            <li>• <strong class="text-white">방당 1개 전등:</strong> 다른 방 불을 켜면 기존 방 불은 자동으로 꺼집니다.</li>
+            <li>• <strong class="text-white">5초 규칙:</strong> 이상현상은 반드시 시작 <strong class="text-red-300">5초 이후</strong>에 등장합니다.</li>
+            <li>• <strong class="text-white">이상 발견 시:</strong> 복도 벽면의 <strong class="text-red-400">빨간 레버</strong>를 내리세요.</li>
+            <li>• <strong class="text-white">이상 없을 시:</strong> 8초 이후 <strong class="text-blue-300">현관문</strong>으로 나가 다음 단계로 이동하세요.</li>
+          </ul>
+        </div>
+
+        <div class="bg-black/40 border border-white/10 rounded-xl p-4">
+          <h3 class="font-bold text-amber-400 mb-2">단계 및 조작</h3>
+          <ul class="space-y-1.5 text-gray-300 leading-relaxed">
+            <li>• <strong class="text-white">총 15단계:</strong> 쉬움(1~3) → 보통(4~8) → 어려움(9~13) → 매우 어려움(14~15)</li>
+            <li>• <strong class="text-white">중복 없음:</strong> 한 게임에서 같은 이상현상은 반복되지 않습니다.</li>
+            <li>• <strong class="text-white">이동 / 시점:</strong> WASD 이동, 마우스 시점 (또는 드래그 / 방향키)</li>
+            <li>• <strong class="text-white">상호작용:</strong> <span class="px-1.5 py-0.5 rounded bg-white/10 text-white font-mono-tech text-xs">E</span> 또는 <span class="px-1.5 py-0.5 rounded bg-white/10 text-white text-xs">좌클릭</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="bg-red-950/35 border border-red-500/25 rounded-xl p-3 mb-6 text-center text-xs text-red-200/90">
+        주의: 이상현상이 없는 집에서 레버를 내리거나, 5초가 지나기 전에 레버를 내리면 즉시 게임이 종료됩니다.
+      </div>
+
+      <button id="btn-start" class="btn-horror w-full py-3.5 rounded-xl text-white font-bold text-base sm:text-lg tracking-wide cursor-pointer">
+        게임 시작
+      </button>
+    </div>
+  </div>
+
+  <!-- PAUSE SCREEN -->
+  <div id="screen-pause" class="hidden fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+    <div class="w-full max-w-sm bg-[#10131c] border border-white/15 rounded-2xl p-6 text-center shadow-2xl">
+      <h2 class="text-2xl font-bold text-white mb-2">일시 정지</h2>
+      <p class="text-xs text-gray-400 mb-6">화면으로 돌아가 감시를 계속하세요.</p>
+      <div class="flex flex-col gap-3">
+        <button id="btn-resume" class="btn-horror w-full py-3 rounded-xl text-white font-bold cursor-pointer">계속하기</button>
+        <button id="btn-pause-restart" class="btn-secondary w-full py-3 rounded-xl text-gray-200 font-semibold cursor-pointer">처음부터 다시 시작</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GAME OVER SCREEN -->
+  <div id="screen-gameover" class="hidden fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/88 backdrop-blur-md">
+    <div class="w-full max-w-md bg-[#130c0e] border border-red-500/35 rounded-2xl p-7 text-center shadow-2xl">
+      <div class="text-xs font-mono-tech tracking-widest text-red-400 mb-2">GAME OVER</div>
+      <h2 class="text-3xl font-black text-red-500 mb-3">감시 실패</h2>
+      <p id="gameover-reason" class="text-sm text-gray-200 leading-relaxed bg-black/45 border border-red-500/20 rounded-xl p-4 mb-4"></p>
+      <div id="gameover-detail" class="text-xs text-gray-400 mb-6"></div>
+      <button id="btn-retry" class="btn-horror w-full py-3.5 rounded-xl text-white font-bold text-base cursor-pointer">
+        다시 도전 (기록 초기화)
+      </button>
+    </div>
+  </div>
+
+  <!-- VICTORY SCREEN -->
+  <div id="screen-victory" class="hidden fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/88 backdrop-blur-md">
+    <div class="w-full max-w-md bg-[#0e1518] border border-emerald-500/35 rounded-2xl p-7 text-center shadow-2xl">
+      <div class="text-xs font-mono-tech tracking-widest text-emerald-400 mb-2">06:00 AM · DAWN</div>
+      <h2 class="text-3xl font-black text-emerald-400 mb-3">탈출 성공</h2>
+      <p class="text-sm text-gray-200 leading-relaxed mb-4">
+        15단계의 기괴한 자정을 모두 버텨냈습니다. 동이 트기 시작하며 집 안의 모든 이상현상이 사라졌습니다.
+      </p>
+      <div id="victory-stats" class="text-xs text-gray-300 bg-black/40 border border-white/10 rounded-xl p-4 mb-6 space-y-1"></div>
+      <button id="btn-victory-replay" class="btn-horror w-full py-3.5 rounded-xl text-white font-bold text-base cursor-pointer">
+        다시 플레이
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // =========================================================================
+      // 1. AUDIO ENGINE (Web Audio API - Procedural Horror & Foley SFX)
+      // =========================================================================
+      class SoundEngine {
+        constructor() {
+          this.ctx = null;
+          this.muted = false;
+          this.ambientGain = null;
+          this.ambientOsc1 = null;
+          this.ambientOsc2 = null;
+        }
+
+        init() {
+          if (this.ctx) {
+            if (this.ctx.state === 'suspended') this.ctx.resume();
+            return;
+          }
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          this.ctx = new AudioCtx();
+
+          // Subtle midnight ambient drone
+          this.ambientGain = this.ctx.createGain();
+          this.ambientGain.gain.value = this.muted ? 0 : 0.035;
+          this.ambientGain.connect(this.ctx.destination);
+
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.value = 140;
+          filter.connect(this.ambientGain);
+
+          this.ambientOsc1 = this.ctx.createOscillator();
+          this.ambientOsc1.type = 'sine';
+          this.ambientOsc1.frequency.value = 48;
+          this.ambientOsc1.connect(filter);
+          this.ambientOsc1.start();
+
+          this.ambientOsc2 = this.ctx.createOscillator();
+          this.ambientOsc2.type = 'triangle';
+          this.ambientOsc2.frequency.value = 72.5;
+          this.ambientOsc2.connect(filter);
+          this.ambientOsc2.start();
+        }
+
+        setMuted(m) {
+          this.muted = m;
+          if (this.ambientGain && this.ctx) {
+            this.ambientGain.gain.setTargetAtTime(m ? 0 : 0.035, this.ctx.currentTime, 0.08);
+          }
+        }
+
+        playSwitchClick() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(1100, now);
+          osc.frequency.exponentialRampToValueAtTime(220, now + 0.035);
+          gain.gain.setValueAtTime(0.12, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.045);
+        }
+
+        playFootstep() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const bufferSize = this.ctx.sampleRate * 0.06;
+          const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+          const data = buffer.getChannelData(0);
+          for (let i = 0; i < bufferSize; i++) {
+            data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.35));
+          }
+          const noise = this.ctx.createBufferSource();
+          noise.buffer = buffer;
+
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.value = 260 + Math.random() * 90;
+
+          const gain = this.ctx.createGain();
+          gain.gain.value = 0.08;
+
+          noise.connect(filter);
+          filter.connect(gain);
+          gain.connect(this.ctx.destination);
+          noise.start(now);
+        }
+
+        playLeverPull() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          // Heavy mechanical clunk
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(150, now);
+          osc.frequency.exponentialRampToValueAtTime(42, now + 0.25);
+          gain.gain.setValueAtTime(0.22, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.3);
+        }
+
+        playStageClear() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(220, now);
+          osc.frequency.exponentialRampToValueAtTime(330, now + 0.35);
+          gain.gain.setValueAtTime(0.09, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.6);
+        }
+
+        playGameOverSting() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          // Dissonant horror chord
+          const freqs = [92.5, 98.0, 138.5, 277.2];
+          freqs.forEach((f) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(f, now);
+            osc.frequency.exponentialRampToValueAtTime(f * 0.72, now + 1.4);
+
+            const filter = this.ctx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.setValueAtTime(900, now);
+            filter.frequency.exponentialRampToValueAtTime(160, now + 1.4);
+
+            gain.gain.setValueAtTime(0.11, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 1.45);
+
+            osc.connect(filter);
+            filter.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 1.5);
+          });
+        }
+      }
+
+      const sound = new SoundEngine();
+
+      // =========================================================================
+      // 2. PROCEDURAL CANVAS TEXTURES
+      // =========================================================================
+      function makeWoodTexture() {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#4a3525';
+        ctx.fillRect(0, 0, 512, 512);
+        const plankH = 64;
+        for (let y = 0; y < 512; y += plankH) {
+          ctx.fillStyle = (y / plankH) % 2 === 0 ? '#503928' : '#463122';
+          ctx.fillRect(0, y, 512, plankH - 2);
+          ctx.strokeStyle = 'rgba(20,12,6,0.45)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(0, y, 512, plankH);
+          // Subtle wood grain
+          ctx.strokeStyle = 'rgba(255,215,170,0.04)';
+          for (let g = 0; g < 12; g++) {
+            ctx.beginPath();
+            ctx.moveTo(0, y + 4 + g * 5);
+            ctx.bezierCurveTo(170, y + g * 5, 340, y + 6 + g * 5, 512, y + 3 + g * 5);
+            ctx.stroke();
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(5, 5);
+        return tex;
+      }
+
+      function makeWallpaperTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#c8c3b8';
+        ctx.fillRect(0, 0, 256, 256);
+        ctx.strokeStyle = 'rgba(120,112,100,0.12)';
+        ctx.lineWidth = 2;
+        for (let x = 0; x < 256; x += 32) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, 256);
+          ctx.stroke();
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(4, 2);
+        return tex;
+      }
+
+      function makeTileTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#aeb9be';
+        ctx.fillRect(0, 0, 256, 256);
+        ctx.strokeStyle = '#6c7a82';
+        ctx.lineWidth = 3;
+        for (let i = 0; i <= 256; i += 64) {
+          ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 256); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(256, i); ctx.stroke();
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(4, 4);
+        return tex;
+      }
+
+      function makePaintingTexture(creepy = false) {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 192;
+        const ctx = c.getContext('2d');
+        if (!creepy) {
+          // Peaceful night/evening landscape
+          const grad = ctx.createLinearGradient(0, 0, 0, 192);
+          grad.addColorStop(0, '#1e3a5f');
+          grad.addColorStop(0.55, '#4b6b8a');
+          grad.addColorStop(1, '#263b2d');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, 256, 192);
+          // Moon
+          ctx.fillStyle = '#f8f3d4';
+          ctx.beginPath(); ctx.arc(195, 48, 18, 0, Math.PI * 2); ctx.fill();
+          // Mountains
+          ctx.fillStyle = '#1d2d3a';
+          ctx.beginPath(); ctx.moveTo(0, 130); ctx.lineTo(75, 72); ctx.lineTo(145, 130); ctx.fill();
+          ctx.beginPath(); ctx.moveTo(95, 135); ctx.lineTo(180, 80); ctx.lineTo(256, 135); ctx.fill();
+          // Trees
+          ctx.fillStyle = '#14241a';
+          ctx.fillRect(0, 128, 256, 64);
+        } else {
+          // Distorted creepy face
+          ctx.fillStyle = '#12080a';
+          ctx.fillRect(0, 0, 256, 192);
+          ctx.fillStyle = '#c8b8b0';
+          ctx.beginPath();
+          ctx.ellipse(128, 96, 56, 74, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Hollow dark eyes
+          ctx.fillStyle = '#050203';
+          ctx.beginPath(); ctx.ellipse(104, 78, 13, 18, -0.1, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(152, 78, 13, 18, 0.1, 0, Math.PI * 2); ctx.fill();
+          // Tiny glowing pupils
+          ctx.fillStyle = '#ff2222';
+          ctx.beginPath(); ctx.arc(105, 80, 2.5, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(151, 80, 2.5, 0, Math.PI * 2); ctx.fill();
+          // Wide screaming mouth
+          ctx.fillStyle = '#180205';
+          ctx.beginPath(); ctx.ellipse(128, 134, 24, 30, 0, 0, Math.PI * 2); ctx.fill();
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      function makeGraffitiTexture() {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0, 0, 512, 256);
+        ctx.font = '900 74px "Noto Sans KR", sans-serif';
+        ctx.fillStyle = '#8b0000';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('뒤를 돌아봐', 256, 118);
+        // Blood drips
+        ctx.fillStyle = '#6e0000';
+        for (let i = 0; i < 14; i++) {
+          const x = 75 + i * 28;
+          const h = 18 + Math.random() * 55;
+          ctx.fillRect(x, 145, 4, h);
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      function makeDigitalClockTexture(text, color = '#22c55e') {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#090b0f';
+        ctx.fillRect(0, 0, 256, 128);
+        ctx.font = 'bold 64px "JetBrains Mono", monospace';
+        ctx.fillStyle = color;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, 128, 66);
+        return new THREE.CanvasTexture(c);
+      }
+
+      function makeTVCreepyTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 160;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#2a0505';
+        ctx.fillRect(0, 0, 256, 160);
+        // Static noise
+        for (let i = 0; i < 1600; i++) {
+          ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,40,40,0.35)' : 'rgba(0,0,0,0.45)';
+          ctx.fillRect(Math.random() * 256, Math.random() * 160, 4, 2);
+        }
+        // Creepy staring eyes
+        ctx.fillStyle = '#fff0f0';
+        ctx.beginPath(); ctx.ellipse(92, 78, 22, 12, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(164, 78, 22, 12, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#000';
+        ctx.beginPath(); ctx.arc(92, 78, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(164, 78, 7, 0, Math.PI * 2); ctx.fill();
+        return new THREE.CanvasTexture(c);
+      }
+
+      function makeMirrorTexture(creepy = false, smallPrint = false) {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 384;
+        const ctx = c.getContext('2d');
+        const grad = ctx.createLinearGradient(0, 0, 256, 384);
+        grad.addColorStop(0, '#5a6875');
+        grad.addColorStop(0.5, '#7e8f9e');
+        grad.addColorStop(1, '#43505c');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 256, 384);
+
+        if (creepy) {
+          // Dark silhouette + bloody handprint
+          ctx.fillStyle = 'rgba(10, 8, 12, 0.72)';
+          ctx.beginPath(); ctx.arc(128, 145, 42, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(128, 280, 70, 95, 0, 0, Math.PI * 2); ctx.fill();
+          // Glowing eyes
+          ctx.fillStyle = '#ff3333';
+          ctx.beginPath(); ctx.arc(114, 142, 4, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(142, 142, 4, 0, Math.PI * 2); ctx.fill();
+          // Red handprint
+          ctx.fillStyle = 'rgba(170, 12, 12, 0.85)';
+          ctx.beginPath(); ctx.arc(180, 210, 18, 0, Math.PI * 2); ctx.fill();
+          for (let f = -2; f <= 2; f++) {
+            ctx.fillRect(177 + f * 7, 174, 5, 24);
+          }
+        }
+        if (smallPrint) {
+          // Very Hard: small bloody handprint in corner
+          ctx.fillStyle = 'rgba(155, 10, 10, 0.82)';
+          ctx.beginPath(); ctx.arc(214, 336, 11, 0, Math.PI * 2); ctx.fill();
+          for (let f = -2; f <= 2; f++) {
+            ctx.fillRect(212 + f * 4.5, 314, 3.2, 15);
+          }
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      // =========================================================================
+      // 3. THREE.JS SCENE & HOUSE BUILDER
+      // =========================================================================
+      const container = document.getElementById('game-container');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x040508);
+      scene.fog = new THREE.FogExp2(0x040508, 0.045);
+
+      const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 45);
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.shadowMap.enabled = false;
+      container.appendChild(renderer.domElement);
+
+      // Base ambient + dim personal flashlight
+      const ambientLight = new THREE.AmbientLight(0x1b2233, 0.22);
+      scene.add(ambientLight);
+
+      const playerFlashlight = new THREE.PointLight(0xdbe8ff, 0.42, 6.2, 1.8);
+      camera.add(playerFlashlight);
+      scene.add(camera);
+
+      // Shared materials
+      const texWood = makeWoodTexture();
+      const texWall = makeWallpaperTexture();
+      const texTile = makeTileTexture();
+
+      const matFloor = new THREE.MeshStandardMaterial({ map: texWood, roughness: 0.78 });
+      const matTileFloor = new THREE.MeshStandardMaterial({ map: texTile, roughness: 0.55 });
+      const matWall = new THREE.MeshStandardMaterial({ map: texWall, roughness: 0.88 });
+      const matBathWall = new THREE.MeshStandardMaterial({ map: texTile, color: 0xdbe5ea, roughness: 0.5 });
+      const matCeiling = new THREE.MeshStandardMaterial({ color: 0xb5b5b0, roughness: 0.95 });
+      const matDarkWood = new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.65 });
+      const matLightWood = new THREE.MeshStandardMaterial({ color: 0x7c583a, roughness: 0.68 });
+      const matMetal = new THREE.MeshStandardMaterial({ color: 0x8b95a1, metalness: 0.65, roughness: 0.35 });
+      const matWhite = new THREE.MeshStandardMaterial({ color: 0xe8eaed, roughness: 0.5 });
+
+      // Collision boxes (AABB in X-Z)
+      const colliders = [];
+      function addCollider(minX, maxX, minZ, maxZ) {
+        colliders.push({ minX, maxX, minZ, maxZ });
+      }
+
+      // Helper to build wall with automatic collider
+      function addWall(x, z, w, d, h = 3.0, mat = matWall, collide = true) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        mesh.position.set(x, h / 2, z);
+        scene.add(mesh);
+        if (collide) {
+          addCollider(x - w / 2, x + w / 2, z - d / 2, z + d / 2);
+        }
+        return mesh;
+      }
+
+      // Interactive objects registry for raycasting
+      const interactables = [];
+      function registerInteractable(mesh, data) {
+        mesh.userData.interact = data;
+        interactables.push(mesh);
+      }
+
+      // =========================================================================
+      // 4. FLOOR, CEILING & 5-ROOM ARCHITECTURE
+      // =========================================================================
+      // Main wood floor
+      const mainFloor = new THREE.Mesh(new THREE.PlaneGeometry(17.5, 13.5), matFloor);
+      mainFloor.rotation.x = -Math.PI / 2;
+      mainFloor.position.set(0.25, 0, 0.5);
+      scene.add(mainFloor);
+
+      // Bathroom tile floor overlay
+      const bathFloor = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 4.0), matTileFloor);
+      bathFloor.rotation.x = -Math.PI / 2;
+      bathFloor.position.set(-4.0, 0.01, 3.5);
+      scene.add(bathFloor);
+
+      // Ceiling
+      const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(17.5, 13.5), matCeiling);
+      ceiling.rotation.x = Math.PI / 2;
+      ceiling.position.set(0.25, 3.0, 0.5);
+      scene.add(ceiling);
+
+      const T = 0.18; // wall thickness
+
+      // --- HALLWAY (x: -2 to 2, z: 1.5 to 6.5) ---
+      addWall(0, 6.5, 4.2, T); // South wall (Front Door)
+      addWall(2.0, 4.0, T, 5.1); // East wall
+      addWall(-2.0, 4.9, T, 3.3); // West wall (south of bathroom door)
+      addWall(-2.0, 1.85, T, 0.7); // West wall (north of bathroom door)
+      // Doorway to Bathroom: x=-2.0, z=[2.2, 3.25]
+
+      // --- LIVING ROOM (x: -3.5 to 3.5, z: -5.5 to 1.5) ---
+      // South wall (between Living & Hallway/Kitchen/Bath)
+      addWall(-2.25, 1.5, 2.5, T);
+      addWall(2.25, 1.5, 2.5, T);
+      // Doorway to Hallway: z=1.5, x=[-1.0, 1.0]
+
+      // North wall with Large Window opening (x: -1.8 to 1.8, y: 0.85 to 2.55)
+      addWall(-2.65, -5.5, 1.7, T);
+      addWall(2.65, -5.5, 1.7, T);
+      // Below window
+      const winBelow = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.85, T), matWall);
+      winBelow.position.set(0, 0.425, -5.5);
+      scene.add(winBelow);
+      addCollider(-1.8, 1.8, -5.5 - T / 2, -5.5 + T / 2);
+      // Above window
+      const winAbove = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.45, T), matWall);
+      winAbove.position.set(0, 2.775, -5.5);
+      scene.add(winAbove);
+      // Window glass + dark midnight sky backdrop outside
+      const windowGlass = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.6, 1.7),
+        new THREE.MeshStandardMaterial({ color: 0x0c1424, transparent: true, opacity: 0.35, roughness: 0.1, metalness: 0.8 })
+      );
+      windowGlass.position.set(0, 1.7, -5.5);
+      scene.add(windowGlass);
+      // Night sky box outside window
+      const nightBackdrop = new THREE.Mesh(
+        new THREE.PlaneGeometry(8, 5),
+        new THREE.MeshBasicMaterial({ color: 0x050914 })
+      );
+      nightBackdrop.position.set(0, 1.8, -7.2);
+      scene.add(nightBackdrop);
+      // Window frame bars
+      const winBarV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.7, 0.1), matDarkWood);
+      winBarV.position.set(0, 1.7, -5.48);
+      scene.add(winBarV);
+
+      // West wall (Living <-> Kitchen, doorway z: [-2.0, -0.8])
+      addWall(-3.5, -3.75, T, 3.5);
+      addWall(-3.5, 0.35, T, 2.3);
+
+      // East wall (Living <-> Bedroom, doorway z: [-2.0, -0.8])
+      addWall(3.5, -3.75, T, 3.5);
+      addWall(3.5, 0.35, T, 2.3);
+
+      // --- KITCHEN (x: -8.0 to -3.5, z: -5.5 to 1.5) ---
+      addWall(-5.75, -5.5, 4.6, T); // North
+      addWall(-8.0, -2.0, T, 7.1); // West
+      addWall(-5.75, 1.5, 4.6, T); // South (separates Kitchen & Bathroom)
+
+      // --- BATHROOM (x: -6.0 to -2.0, z: 1.5 to 5.5) ---
+      addWall(-4.0, 5.5, 4.1, T, 3.0, matBathWall); // South
+      addWall(-6.0, 3.5, T, 4.1, 3.0, matBathWall); // West
+
+      // --- MASTER BEDROOM (x: 3.5 to 8.5, z: -5.5 to 1.5) ---
+      addWall(6.0, -5.5, 5.1, T); // North
+      addWall(8.5, -2.0, T, 7.1); // East
+      addWall(6.0, 1.5, 5.1, T); // South
+
+      // =========================================================================
+      // 5. EXCLUSIVE SINGLE-ROOM LIGHTING SYSTEM
+      // =========================================================================
+      const ROOMS = {
+        hallway: { name: '현관 / 복도', lightPos: [0, 2.82, 4.0], switchPos: [1.88, 1.32, 5.5], switchRotY: -Math.PI / 2, color: 0xffe8c2 },
+        living:  { name: '거실',        lightPos: [0, 2.82, -2.0], switchPos: [1.35, 1.32, 1.38], switchRotY: Math.PI, color: 0xfff0d4 },
+        kitchen: { name: '주방',        lightPos: [-5.7, 2.82, -2.2], switchPos: [-3.62, 1.32, -0.55], switchRotY: -Math.PI / 2, color: 0xe6f2ff },
+        bedroom: { name: '안방',        lightPos: [6.0, 2.82, -2.0], switchPos: [3.62, 1.32, -0.55], switchRotY: Math.PI / 2, color: 0xffe4b8 },
+        bathroom:{ name: '화장실',      lightPos: [-4.0, 2.82, 3.5], switchPos: [-2.12, 1.32, 1.95], switchRotY: -Math.PI / 2, color: 0xdff4ff },
+      };
+
+      const roomLights = {};
+      let activeLightRoom = null;
+
+      Object.entries(ROOMS).forEach(([key, cfg]) => {
+        // PointLight
+        const pt = new THREE.PointLight(cfg.color, 0, 12.5, 1.45);
+        pt.position.set(...cfg.lightPos);
+        scene.add(pt);
+
+        // Ceiling fixture
+        const bulbMat = new THREE.MeshStandardMaterial({
+          color: 0x333333,
+          emissive: 0x000000,
+          emissiveIntensity: 0
+        });
+        const fixture = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.06, 16), bulbMat);
+        fixture.position.set(cfg.lightPos[0], 2.96, cfg.lightPos[2]);
+        scene.add(fixture);
+
+        // Wall Light Switch + tiny glowing LED
+        const swGroup = new THREE.Group();
+        swGroup.position.set(...cfg.switchPos);
+        swGroup.rotation.y = cfg.switchRotY;
+
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.03), matWhite);
+        swGroup.add(plate);
+
+        const rocker = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.045), new THREE.MeshStandardMaterial({ color: 0xd1d5db }));
+        rocker.position.set(0, 0, 0.01);
+        swGroup.add(rocker);
+
+        const ledMat = new THREE.MeshBasicMaterial({ color: 0x10b981 });
+        const led = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.012, 0.035), ledMat);
+        led.position.set(0, 0.065, 0.012);
+        swGroup.add(led);
+
+        scene.add(swGroup);
+
+        // Invisible larger hitbox for easy clicking
+        const hitbox = new THREE.Mesh(
+          new THREE.BoxGeometry(0.28, 0.34, 0.14),
+          new THREE.MeshBasicMaterial({ visible: false })
+        );
+        swGroup.add(hitbox);
+
+        registerInteractable(hitbox, {
+          type: 'switch',
+          roomKey: key,
+          title: `${cfg.name} 전등 스위치`,
+          sub: 'E / 클릭 : 불 켜기·끄기 (한 번에 1개 방만 점등)'
+        });
+
+        roomLights[key] = { light: pt, bulbMat, ledMat, color: cfg.color };
+      });
+
+      function setRoomLight(roomKey) {
+        sound.playSwitchClick();
+        if (activeLightRoom === roomKey) {
+          // Turn OFF current room
+          activeLightRoom = null;
+        } else {
+          // Exclusively turn ON selected room, turn OFF all others
+          activeLightRoom = roomKey;
+        }
+
+        Object.entries(roomLights).forEach(([k, obj]) => {
+          const isOn = k === activeLightRoom;
+          obj.light.intensity = isOn ? 1.45 : 0;
+          obj.bulbMat.emissive.setHex(isOn ? obj.color : 0x000000);
+          obj.bulbMat.emissiveIntensity = isOn ? 1.0 : 0;
+          obj.ledMat.color.setHex(isOn ? 0xf59e0b : 0x10b981);
+        });
+
+        updateHUD();
+      }
+
+      function turnOffAllLights() {
+        activeLightRoom = null;
+        Object.values(roomLights).forEach((obj) => {
+          obj.light.intensity = 0;
+          obj.bulbMat.emissive.setHex(0x000000);
+          obj.bulbMat.emissiveIntensity = 0;
+          obj.ledMat.color.setHex(0x10b981);
+        });
+      }
+
+      // =========================================================================
+      // 6. FURNITURE, PROPS & INTERACTIVE LEVER / FRONT DOOR
+      // =========================================================================
+      const props = {};
+
+      // --- HALLWAY ---
+      // 1) Front Door (z = 6.38, x = 0)
+      const frontDoor = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 2.25, 0.08),
+        new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.55, metalness: 0.3 })
+      );
+      frontDoor.position.set(0, 1.125, 6.38);
+      scene.add(frontDoor);
+      const doorHandle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.1), matMetal);
+      doorHandle.position.set(0.38, 1.05, 6.32);
+      scene.add(doorHandle);
+      registerInteractable(frontDoor, {
+        type: 'frontDoor',
+        title: '현관문 (이상현상 없음)',
+        sub: 'E / 클릭 : 이상이 없으면 나가기'
+      });
+
+      // 2) Wall-mounted Red Lever (East hallway wall, x = 1.88, z = 4.3)
+      const leverGroup = new THREE.Group();
+      leverGroup.position.set(1.88, 1.38, 4.3);
+      leverGroup.rotation.y = -Math.PI / 2;
+      const leverBox = new THREE.Mesh(
+        new THREE.BoxGeometry(0.3, 0.42, 0.1),
+        new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.4, metalness: 0.4 })
+      );
+      leverGroup.add(leverBox);
+
+      const leverPivot = new THREE.Group();
+      leverPivot.position.set(0, 0.04, 0.05);
+      const leverArm = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 10), matMetal);
+      leverArm.position.set(0, 0.12, 0.08);
+      leverArm.rotation.x = Math.PI / 4;
+      leverPivot.add(leverArm);
+      const leverKnob = new THREE.Mesh(
+        new THREE.SphereGeometry(0.055, 14, 14),
+        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x450a0a, roughness: 0.3 })
+      );
+      leverKnob.position.set(0, 0.22, 0.18);
+      leverPivot.add(leverKnob);
+      leverGroup.add(leverPivot);
+      scene.add(leverGroup);
+      props.leverPivot = leverPivot;
+
+      const leverHitbox = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 0.55, 0.35),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      leverGroup.add(leverHitbox);
+      registerInteractable(leverHitbox, {
+        type: 'lever',
+        title: '이상현상 신고 레버',
+        sub: 'E / 클릭 : 이상현상 발견 시 즉시 내리기'
+      });
+
+      // 3) Shoe Rack & Pair of Shoes (West hallway wall, x = -1.65, z = 5.4)
+      const shoeRack = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.75, 1.1), matDarkWood);
+      shoeRack.position.set(-1.65, 0.375, 5.4);
+      scene.add(shoeRack);
+      addCollider(-1.95, -1.35, 4.8, 6.0);
+
+      const shoesGroup = new THREE.Group();
+      shoesGroup.position.set(-1.22, 0.06, 5.4); // Floor in front of rack
+      const matShoe = new THREE.MeshStandardMaterial({ color: 0x1f242d, roughness: 0.8 });
+      const shoeL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.11), matShoe);
+      shoeL.position.set(0, 0, -0.09);
+      const shoeR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.11), matShoe);
+      shoeR.position.set(0, 0, 0.09);
+      // White toe tips so orientation is clearly visible
+      const toeL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.105), matWhite);
+      toeL.position.set(0.11, 0, -0.09);
+      const toeR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.105), matWhite);
+      toeR.position.set(0.11, 0, 0.09);
+      shoesGroup.add(shoeL, shoeR, toeL, toeR);
+      // Normally facing South (toward front door, rotation.y = -Math.PI/2)
+      shoesGroup.rotation.y = -Math.PI / 2;
+      scene.add(shoesGroup);
+      props.shoesGroup = shoesGroup;
+
+      // 4) Hallway Wall Clock (East wall, x = 1.88, z = 2.6, y = 2.05)
+      const clockGroup = new THREE.Group();
+      clockGroup.position.set(1.88, 2.05, 2.6);
+      clockGroup.rotation.y = -Math.PI / 2;
+      const clockRim = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.04, 24), matDarkWood);
+      clockRim.rotation.x = Math.PI / 2;
+      clockGroup.add(clockRim);
+      const clockFace = new THREE.Mesh(new THREE.CircleGeometry(0.23, 24), matWhite);
+      clockFace.position.z = 0.025;
+      clockGroup.add(clockFace);
+      const clockHourHand = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.12, 0.01), new THREE.MeshBasicMaterial({ color: 0x111111 }));
+      clockHourHand.position.set(0, 0.05, 0.032);
+      const clockHourPivot = new THREE.Group();
+      clockHourPivot.add(clockHourHand);
+      clockGroup.add(clockHourPivot);
+      const clockMinHand = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.18, 0.01), new THREE.MeshBasicMaterial({ color: 0x111111 }));
+      clockMinHand.position.set(0, 0.08, 0.035);
+      const clockMinPivot = new THREE.Group();
+      clockMinPivot.add(clockMinHand);
+      clockGroup.add(clockMinPivot);
+      scene.add(clockGroup);
+      props.clockHourPivot = clockHourPivot;
+      props.clockMinPivot = clockMinPivot;
+
+      // 5) Hallway Framed Mirror (West wall, x = -1.88, z = 4.0, y = 1.55)
+      const hallMirrorNormalTex = makeMirrorTexture(false);
+      const hallMirrorCreepyTex = makeMirrorTexture(true);
+      const hallMirrorMat = new THREE.MeshStandardMaterial({ map: hallMirrorNormalTex, roughness: 0.18, metalness: 0.55 });
+      const hallMirrorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.15, 0.72), matDarkWood);
+      hallMirrorFrame.position.set(-1.88, 1.55, 4.0);
+      scene.add(hallMirrorFrame);
+      const hallMirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 1.05), hallMirrorMat);
+      hallMirrorGlass.position.set(-1.85, 1.55, 4.0);
+      hallMirrorGlass.rotation.y = Math.PI / 2;
+      scene.add(hallMirrorGlass);
+      props.hallMirrorMat = hallMirrorMat;
+      props.hallMirrorNormalTex = hallMirrorNormalTex;
+      props.hallMirrorCreepyTex = hallMirrorCreepyTex;
+
+      // 6) Hallway Graffiti plane (hidden by default, East wall)
+      const graffitiMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.8, 0.9),
+        new THREE.MeshBasicMaterial({ map: makeGraffitiTexture(), transparent: true })
+      );
+      graffitiMesh.position.set(1.89, 1.55, 2.7);
+      graffitiMesh.rotation.y = -Math.PI / 2;
+      graffitiMesh.visible = false;
+      scene.add(graffitiMesh);
+      props.graffitiMesh = graffitiMesh;
+
+      // --- LIVING ROOM ---
+      // 1) Sofa + Cushions
+      const sofaGroup = new THREE.Group();
+      sofaGroup.position.set(0.35, 0, -2.5);
+      const matSofa = new THREE.MeshStandardMaterial({ color: 0x3b4454, roughness: 0.9 });
+      const sofaBase = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.42, 2.2), matSofa);
+      sofaBase.position.y = 0.21;
+      const sofaBack = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.82, 2.2), matSofa);
+      sofaBack.position.set(0.33, 0.41, 0);
+      const sofaArmL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.62, 0.2), matSofa);
+      sofaArmL.position.set(0, 0.31, -1.0);
+      const sofaArmR = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.62, 0.2), matSofa);
+      sofaArmR.position.set(0, 0.31, 1.0);
+      sofaGroup.add(sofaBase, sofaBack, sofaArmL, sofaArmR);
+      scene.add(sofaGroup);
+      addCollider(-0.15, 0.85, -3.65, -1.35);
+      props.sofaGroup = sofaGroup;
+
+      // Separate cushion (for Hard anomaly: moves to floor beside TV)
+      const cushionMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 0.32, 0.32),
+        new THREE.MeshStandardMaterial({ color: 0x994c38, roughness: 0.9 })
+      );
+      cushionMesh.position.set(0.18, 0.56, -1.9);
+      cushionMesh.rotation.set(0.15, 0.3, -0.2);
+      scene.add(cushionMesh);
+      props.cushionMesh = cushionMesh;
+
+      // 2) Coffee Table
+      const coffeeTable = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.38, 1.25), matDarkWood);
+      coffeeTable.position.set(-0.95, 0.19, -2.5);
+      scene.add(coffeeTable);
+      addCollider(-1.3, -0.6, -3.15, -1.85);
+
+      // 3) TV Stand & TV (West side of living room)
+      const tvStand = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.52, 1.6), matDarkWood);
+      tvStand.position.set(-3.12, 0.26, -3.1);
+      scene.add(tvStand);
+      addCollider(-3.4, -2.85, -3.95, -2.25);
+
+      const tvBody = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.85, 1.38), new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.4 }));
+      tvBody.position.set(-3.15, 0.98, -3.1);
+      scene.add(tvBody);
+
+      const tvCreepyTex = makeTVCreepyTexture();
+      const tvScreenMat = new THREE.MeshStandardMaterial({ color: 0x090b0f, emissive: 0x000000, roughness: 0.2 });
+      const tvScreen = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.77), tvScreenMat);
+      tvScreen.position.set(-3.1, 0.98, -3.1);
+      tvScreen.rotation.y = Math.PI / 2;
+      scene.add(tvScreen);
+      const tvRedLight = new THREE.PointLight(0xff1111, 0, 5.5);
+      tvRedLight.position.set(-2.7, 1.0, -3.1);
+      scene.add(tvRedLight);
+      props.tvScreenMat = tvScreenMat;
+      props.tvCreepyTex = tvCreepyTex;
+      props.tvRedLight = tvRedLight;
+
+      // 4) Bookshelf + Books (West wall, south of Kitchen doorway)
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.9, 1.25), matDarkWood);
+      shelf.position.set(-3.18, 0.95, 0.35);
+      scene.add(shelf);
+      addCollider(-3.45, -2.92, -0.3, 1.0);
+
+      props.books = [];
+      const bookColors = [0x8b2635, 0x2e4a62, 0x3b593f, 0x7c5c2e, 0x4b3b60, 0x22262e];
+      for (let row = 0; row < 3; row++) {
+        for (let b = 0; b < 7; b++) {
+          const bk = new THREE.Mesh(
+            new THREE.BoxGeometry(0.22, 0.26, 0.08),
+            new THREE.MeshStandardMaterial({ color: bookColors[(row * 7 + b) % bookColors.length], roughness: 0.8 })
+          );
+          const bx = -3.05;
+          const by = 0.55 + row * 0.48;
+          const bz = -0.1 + b * 0.14;
+          bk.position.set(bx, by, bz);
+          bk.userData.basePos = new THREE.Vector3(bx, by, bz);
+          scene.add(bk);
+          props.books.push(bk);
+        }
+      }
+
+      // 5) Dining Table + 4 Chairs (North-East of Living Room)
+      const diningTable = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.76, 0.9), matLightWood);
+      diningTable.position.set(2.15, 0.38, -4.1);
+      scene.add(diningTable);
+      addCollider(1.48, 2.82, -4.58, -3.62);
+
+      props.chairs = [];
+      const chairConfigs = [
+        { x: 1.8, z: -4.85, rotY: 0 },
+        { x: 2.5, z: -4.85, rotY: 0 },
+        { x: 1.8, z: -3.35, rotY: Math.PI },
+        { x: 2.5, z: -3.35, rotY: Math.PI },
+      ];
+      chairConfigs.forEach((cc) => {
+        const ch = new THREE.Group();
+        ch.position.set(cc.x, 0, cc.z);
+        ch.rotation.y = cc.rotY;
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.42), matDarkWood);
+        seat.position.y = 0.44;
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.48, 0.06), matDarkWood);
+        back.position.set(0, 0.68, -0.18);
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.42, 0.36), matDarkWood);
+        leg.position.y = 0.21;
+        ch.add(seat, back, leg);
+        ch.userData.baseRotY = cc.rotY;
+        scene.add(ch);
+        props.chairs.push(ch);
+      });
+
+      // 6) Framed Landscape Painting (East wall of Living Room)
+      const paintNormalTex = makePaintingTexture(false);
+      const paintCreepyTex = makePaintingTexture(true);
+      const paintMat = new THREE.MeshStandardMaterial({ map: paintNormalTex, roughness: 0.6 });
+      const paintFrame = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.95, 1.25), matDarkWood);
+      paintFrame.position.set(3.38, 1.72, -3.1);
+      scene.add(paintFrame);
+      const paintCanvas = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.82), paintMat);
+      paintCanvas.position.set(3.34, 1.72, -3.1);
+      paintCanvas.rotation.y = -Math.PI / 2;
+      scene.add(paintCanvas);
+      props.paintMat = paintMat;
+      props.paintNormalTex = paintNormalTex;
+      props.paintCreepyTex = paintCreepyTex;
+
+      // 7) Very Hard Anomaly: Pale Face peeking outside Living Room Window
+      const windowFace = new THREE.Group();
+      const wfHead = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 14, 14),
+        new THREE.MeshBasicMaterial({ color: 0x9aa3ad })
+      );
+      const wfEyeL = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), new THREE.MeshBasicMaterial({ color: 0x000000 }));
+      wfEyeL.position.set(-0.06, 0.03, 0.16);
+      const wfEyeR = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), new THREE.MeshBasicMaterial({ color: 0x000000 }));
+      wfEyeR.position.set(0.06, 0.03, 0.16);
+      windowFace.add(wfHead, wfEyeL, wfEyeR);
+      windowFace.position.set(1.42, 1.05, -5.85);
+      windowFace.visible = false;
+      scene.add(windowFace);
+      props.windowFace = windowFace;
+
+      // --- KITCHEN ---
+      // Countertops
+      const counterN = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.88, 0.72), matWhite);
+      counterN.position.set(-5.8, 0.44, -5.05);
+      scene.add(counterN);
+      addCollider(-7.95, -3.65, -5.45, -4.65);
+
+      const counterW = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.88, 3.6), matWhite);
+      counterW.position.set(-7.55, 0.44, -2.9);
+      scene.add(counterW);
+      addCollider(-7.95, -7.15, -4.75, -1.05);
+
+      // Sink basin
+      const kSink = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.04, 0.48), matMetal);
+      kSink.position.set(-5.8, 0.89, -5.05);
+      scene.add(kSink);
+
+      // Refrigerator (x = -7.45, z = 0.2)
+      const fridgeBody = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.05, 0.9), new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.35, roughness: 0.4 }));
+      fridgeBody.position.set(-7.45, 1.025, 0.25);
+      scene.add(fridgeBody);
+      addCollider(-7.95, -6.95, -0.25, 0.75);
+
+      const fridgeDoorPivot = new THREE.Group();
+      fridgeDoorPivot.position.set(-7.02, 1.025, 0.7);
+      const fridgeDoor = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.02, 0.9), new THREE.MeshStandardMaterial({ color: 0xe5e7eb, metalness: 0.3, roughness: 0.35 }));
+      fridgeDoor.position.set(0, 0, -0.45);
+      fridgeDoorPivot.add(fridgeDoor);
+      scene.add(fridgeDoorPivot);
+      props.fridgeDoorPivot = fridgeDoorPivot;
+
+      // Fridge anomaly: Red glow + Black Hand reaching out
+      const fridgeRedLight = new THREE.PointLight(0xff1111, 0, 4.5);
+      fridgeRedLight.position.set(-6.75, 1.25, 0.25);
+      scene.add(fridgeRedLight);
+      const fridgeHand = new THREE.Group();
+      const fhArm = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.55, 10), new THREE.MeshStandardMaterial({ color: 0x09090b }));
+      fhArm.rotation.z = Math.PI / 2;
+      const fhPalm = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), new THREE.MeshStandardMaterial({ color: 0x09090b }));
+      fhPalm.position.x = 0.28;
+      fridgeHand.add(fhArm, fhPalm);
+      fridgeHand.position.set(-6.88, 1.25, 0.25);
+      fridgeHand.visible = false;
+      scene.add(fridgeHand);
+      props.fridgeRedLight = fridgeRedLight;
+      props.fridgeHand = fridgeHand;
+
+      // Microwave (on West counter, z = -3.4)
+      const mwBody = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 0.58), new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.4 }));
+      mwBody.position.set(-7.52, 1.04, -3.4);
+      scene.add(mwBody);
+      const mwDispNormal = makeDigitalClockTexture('00:00', '#22c55e');
+      const mwDispCreepy = makeDigitalClockTexture('66:66', '#ef4444');
+      const mwDispMat = new THREE.MeshBasicMaterial({ map: mwDispNormal });
+      const mwDisp = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.08), mwDispMat);
+      mwDisp.position.set(-7.30, 1.1, -3.19);
+      mwDisp.rotation.y = Math.PI / 2;
+      scene.add(mwDisp);
+      const mwGlassMat = new THREE.MeshStandardMaterial({ color: 0x0b0e14, emissive: 0x000000 });
+      const mwGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.22), mwGlassMat);
+      mwGlass.position.set(-7.30, 1.04, -3.48);
+      mwGlass.rotation.y = Math.PI / 2;
+      scene.add(mwGlass);
+      props.mwDispMat = mwDispMat;
+      props.mwDispNormal = mwDispNormal;
+      props.mwDispCreepy = mwDispCreepy;
+      props.mwGlassMat = mwGlassMat;
+
+      // Knife Block + 3 Knives (on West counter, z = -2.1)
+      const knifeBlock = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.14), matDarkWood);
+      knifeBlock.position.set(-7.52, 1.0, -2.1);
+      knifeBlock.rotation.z = -0.25;
+      scene.add(knifeBlock);
+
+      props.knives = [];
+      for (let k = 0; k < 3; k++) {
+        const kGroup = new THREE.Group();
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.22, 0.045), matMetal);
+        blade.position.y = -0.11;
+        const handle = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.11, 0.03), new THREE.MeshStandardMaterial({ color: 0x111111 }));
+        handle.position.y = 0.05;
+        kGroup.add(blade, handle);
+        const bx = -7.52;
+        const by = 1.15;
+        const bz = -2.14 + k * 0.04;
+        kGroup.position.set(bx, by, bz);
+        kGroup.userData.basePos = new THREE.Vector3(bx, by, bz);
+        scene.add(kGroup);
+        props.knives.push(kGroup);
+      }
+
+      // Mug (1 normal + 4 hidden duplicates for Hard anomaly)
+      props.mugs = [];
+      const matMug = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35 });
+      for (let m = 0; m < 5; m++) {
+        const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 0.12, 12), matMug);
+        mug.position.set(-4.55 - m * 0.16, 0.94, -4.92);
+        mug.visible = m === 0;
+        scene.add(mug);
+        props.mugs.push(mug);
+      }
+
+      // --- MASTER BEDROOM ---
+      // 1) Bed + Blanket + 2 Pillows
+      const bedBase = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.45, 1.7), matDarkWood);
+      bedBase.position.set(7.2, 0.225, -2.2);
+      scene.add(bedBase);
+      addCollider(6.1, 8.35, -3.1, -1.3);
+
+      const mattress = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.2, 1.6), matWhite);
+      mattress.position.set(7.2, 0.55, -2.2);
+      scene.add(mattress);
+
+      const blanket = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.22, 1.62), new THREE.MeshStandardMaterial({ color: 0x2c3e50, roughness: 0.9 }));
+      blanket.position.set(6.9, 0.56, -2.2);
+      scene.add(blanket);
+
+      const pillow1 = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.14, 0.62), matWhite);
+      pillow1.position.set(7.92, 0.72, -2.6);
+      scene.add(pillow1);
+      const pillow2 = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.14, 0.62), matWhite);
+      pillow2.position.set(7.92, 0.72, -1.8);
+      scene.add(pillow2);
+      props.pillow2 = pillow2;
+
+      const pillowBlood = new THREE.Mesh(
+        new THREE.CircleGeometry(0.24, 16),
+        new THREE.MeshBasicMaterial({ color: 0x6b0707 })
+      );
+      pillowBlood.rotation.x = -Math.PI / 2;
+      pillowBlood.position.set(7.92, 0.66, -1.8);
+      pillowBlood.visible = false;
+      scene.add(pillowBlood);
+      props.pillowBlood = pillowBlood;
+
+      // Easy Anomaly: Shadow figure sitting on bed
+      const shadowFigure = new THREE.Group();
+      const sfMat = new THREE.MeshStandardMaterial({ color: 0x050507, roughness: 0.95 });
+      const sfTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.75, 12), sfMat);
+      sfTorso.position.y = 0.38;
+      const sfHead = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 12), sfMat);
+      sfHead.position.y = 0.9;
+      shadowFigure.add(sfTorso, sfHead);
+      shadowFigure.position.set(6.65, 0.65, -2.2);
+      shadowFigure.visible = false;
+      scene.add(shadowFigure);
+      props.shadowFigure = shadowFigure;
+
+      // 2) Nightstand + Digital Alarm Clock
+      const nightstand = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.55), matDarkWood);
+      nightstand.position.set(7.95, 0.275, -3.55);
+      scene.add(nightstand);
+      addCollider(7.65, 8.28, -3.85, -3.25);
+
+      const alarmGroup = new THREE.Group();
+      alarmGroup.position.set(7.92, 0.62, -3.55);
+      const alarmBody = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.22), new THREE.MeshStandardMaterial({ color: 0x111318 }));
+      alarmGroup.add(alarmBody);
+      const alarmTexNormal = makeDigitalClockTexture('00:00', '#22c55e');
+      const alarmTexCreepy = makeDigitalClockTexture('00:04', '#ef4444');
+      const alarmScreenMat = new THREE.MeshBasicMaterial({ map: alarmTexNormal });
+      const alarmScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.08), alarmScreenMat);
+      alarmScreen.position.set(-0.072, 0, 0);
+      alarmScreen.rotation.y = -Math.PI / 2;
+      alarmGroup.add(alarmScreen);
+      scene.add(alarmGroup);
+      props.alarmGroup = alarmGroup;
+      props.alarmScreenMat = alarmScreenMat;
+      props.alarmTexNormal = alarmTexNormal;
+      props.alarmTexCreepy = alarmTexCreepy;
+
+      // 3) Wardrobe / Closet (North wall of Bedroom, x = 5.4, z = -5.05)
+      const wardrobeBody = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.2, 0.68), matDarkWood);
+      wardrobeBody.position.set(5.4, 1.1, -5.05);
+      scene.add(wardrobeBody);
+      addCollider(4.6, 6.2, -5.45, -4.65);
+
+      const wardrobeDoorL = new THREE.Group();
+      wardrobeDoorL.position.set(4.67, 1.1, -4.7);
+      const wdMeshL = new THREE.Mesh(new THREE.BoxGeometry(0.73, 2.12, 0.05), matLightWood);
+      wdMeshL.position.x = 0.365;
+      wardrobeDoorL.add(wdMeshL);
+      scene.add(wardrobeDoorL);
+
+      const wardrobeDoorR = new THREE.Group();
+      wardrobeDoorR.position.set(6.13, 1.1, -4.7);
+      const wdMeshR = new THREE.Mesh(new THREE.BoxGeometry(0.73, 2.12, 0.05), matLightWood);
+      wdMeshR.position.x = -0.365;
+      wardrobeDoorR.add(wdMeshR);
+      scene.add(wardrobeDoorR);
+
+      // Glowing white eyes inside wardrobe
+      const wardrobeEyes = new THREE.Group();
+      const eyeMatW = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const wEyeL = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 10), eyeMatW);
+      wEyeL.position.set(-0.08, 0, 0);
+      const wEyeR = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 10), eyeMatW);
+      wEyeR.position.set(0.08, 0, 0);
+      wardrobeEyes.add(wEyeL, wEyeR);
+      wardrobeEyes.position.set(5.4, 1.52, -4.78);
+      wardrobeEyes.visible = false;
+      scene.add(wardrobeEyes);
+      props.wardrobeDoorL = wardrobeDoorL;
+      props.wardrobeDoorR = wardrobeDoorR;
+      props.wardrobeEyes = wardrobeEyes;
+
+      // --- BATHROOM ---
+      // 1) Bathtub (West wall, x = -5.25, z = 3.5)
+      const tub = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.56, 2.1), matWhite);
+      tub.position.set(-5.25, 0.28, 3.5);
+      scene.add(tub);
+      addCollider(-5.9, -4.65, 2.4, 4.6);
+
+      const tubBlackWater = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.95, 1.88),
+        new THREE.MeshStandardMaterial({ color: 0x050508, roughness: 0.15, metalness: 0.7 })
+      );
+      tubBlackWater.rotation.x = -Math.PI / 2;
+      tubBlackWater.position.set(-5.25, 0.57, 3.5);
+      tubBlackWater.visible = false;
+      scene.add(tubBlackWater);
+
+      const tubHand = new THREE.Group();
+      const thArm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.42, 10), new THREE.MeshStandardMaterial({ color: 0xcbd5e1 }));
+      const thPalm = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 10), new THREE.MeshStandardMaterial({ color: 0xcbd5e1 }));
+      thPalm.position.y = 0.22;
+      tubHand.add(thArm, thPalm);
+      tubHand.position.set(-5.2, 0.72, 3.5);
+      tubHand.visible = false;
+      scene.add(tubHand);
+      props.tubBlackWater = tubBlackWater;
+      props.tubHand = tubHand;
+
+      // 2) Toilet (South wall, x = -3.3, z = 4.95)
+      const toiletBase = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.42, 0.58), matWhite);
+      toiletBase.position.set(-3.3, 0.21, 4.95);
+      scene.add(toiletBase);
+      addCollider(-3.55, -3.05, 4.6, 5.3);
+      const toiletTank = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.22), matWhite);
+      toiletTank.position.set(-3.3, 0.62, 5.18);
+      scene.add(toiletTank);
+      const toiletLid = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.42), matWhite);
+      toiletLid.position.set(-3.3, 0.44, 4.86);
+      scene.add(toiletLid);
+
+      // Toilet black mist particles
+      const toiletMist = new THREE.Group();
+      for (let p = 0; p < 10; p++) {
+        const puff = new THREE.Mesh(
+          new THREE.SphereGeometry(0.08 + Math.random() * 0.07, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0x09090b, transparent: true, opacity: 0.7 })
+        );
+        puff.position.set((Math.random() - 0.5) * 0.25, p * 0.12, (Math.random() - 0.5) * 0.25);
+        toiletMist.add(puff);
+      }
+      toiletMist.position.set(-3.3, 0.48, 4.86);
+      toiletMist.visible = false;
+      scene.add(toiletMist);
+      props.toiletLid = toiletLid;
+      props.toiletMist = toiletMist;
+
+      // 3) Bathroom Sink + Mirror + Red Drip (North wall, x = -3.6, z = 1.85)
+      const bSink = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.84, 0.48), matWhite);
+      bSink.position.set(-3.6, 0.42, 1.85);
+      scene.add(bSink);
+      addCollider(-4.0, -3.2, 1.55, 2.15);
+
+      const faucet = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 0.14), matMetal);
+      faucet.position.set(-3.6, 0.92, 1.74);
+      scene.add(faucet);
+
+      const bloodDrop = new THREE.Mesh(
+        new THREE.SphereGeometry(0.022, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xb91c1c })
+      );
+      bloodDrop.position.set(-3.6, 0.88, 1.8);
+      bloodDrop.visible = false;
+      scene.add(bloodDrop);
+      props.bloodDrop = bloodDrop;
+
+      const bathMirrorNormalTex = makeMirrorTexture(false, false);
+      const bathMirrorBloodTex = makeMirrorTexture(false, true);
+      const bathMirrorMat = new THREE.MeshStandardMaterial({ map: bathMirrorNormalTex, roughness: 0.18, metalness: 0.55 });
+      const bathMirror = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.85), bathMirrorMat);
+      bathMirror.position.set(-3.6, 1.55, 1.61);
+      scene.add(bathMirror);
+      props.bathMirrorMat = bathMirrorMat;
+      props.bathMirrorNormalTex = bathMirrorNormalTex;
+      props.bathMirrorBloodTex = bathMirrorBloodTex;
+
+      // 4) Towel Rack + White Towel (East bathroom wall, x = -2.14, z = 4.5)
+      const towelRack = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.5, 8), matMetal);
+      towelRack.rotation.x = Math.PI / 2;
+      towelRack.position.set(-2.14, 1.32, 4.5);
+      scene.add(towelRack);
+
+      const towelMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.95 });
+      const towelMesh = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.55, 0.36), towelMat);
+      towelMesh.position.set(-2.16, 1.06, 4.5);
+      scene.add(towelMesh);
+      props.towelMat = towelMat;
+
+      // =========================================================================
+      // 7. 23 DISTINCT ANOMALIES ACROSS 4 DIFFICULTY TIERS
+      // =========================================================================
+      const ANOMALIES = [
+        // --- EASY (Stages 1-3): 5 anomalies ---
+        {
+          id: 'easy_tv', tier: 'easy', room: '거실',
+          name: '거실 TV에 붉은 노이즈와 기괴한 눈이 나타남',
+          apply() {
+            props.tvScreenMat.map = props.tvCreepyTex;
+            props.tvScreenMat.emissive.setHex(0x881111);
+            props.tvScreenMat.emissiveIntensity = 0.8;
+            props.tvScreenMat.needsUpdate = true;
+            props.tvRedLight.intensity = 1.6;
+          },
+          reset() {
+            props.tvScreenMat.map = null;
+            props.tvScreenMat.emissive.setHex(0x000000);
+            props.tvScreenMat.needsUpdate = true;
+            props.tvRedLight.intensity = 0;
+          }
+        },
+        {
+          id: 'easy_sofa', tier: 'easy', room: '거실',
+          name: '거실 소파가 천장에 거꾸로 매달려 있음',
+          apply() {
+            props.sofaGroup.position.y = 2.95;
+            props.sofaGroup.rotation.z = Math.PI;
+          },
+          reset() {
+            props.sofaGroup.position.y = 0;
+            props.sofaGroup.rotation.z = 0;
+          }
+        },
+        {
+          id: 'easy_fridge', tier: 'easy', room: '주방',
+          name: '주방 냉장고 문이 열려있고 붉은 빛과 검은 손이 뻗어 나옴',
+          apply() {
+            props.fridgeDoorPivot.rotation.y = -1.35;
+            props.fridgeRedLight.intensity = 1.8;
+            props.fridgeHand.visible = true;
+          },
+          reset() {
+            props.fridgeDoorPivot.rotation.y = 0;
+            props.fridgeRedLight.intensity = 0;
+            props.fridgeHand.visible = false;
+          }
+        },
+        {
+          id: 'easy_bed_shadow', tier: 'easy', room: '안방',
+          name: '안방 침대 위에 정체불명의 검은 그림자 인물이 앉아 있음',
+          apply() { props.shadowFigure.visible = true; },
+          reset() { props.shadowFigure.visible = false; }
+        },
+        {
+          id: 'easy_hall_graffiti', tier: 'easy', room: '현관 / 복도',
+          name: '복도 벽면에 붉은 낙서("뒤를 돌아봐")가 나타남',
+          apply() { props.graffitiMesh.visible = true; },
+          reset() { props.graffitiMesh.visible = false; }
+        },
+
+        // --- NORMAL (Stages 4-8): 7 anomalies ---
+        {
+          id: 'norm_chairs', tier: 'normal', room: '거실',
+          name: '거실 식탁 의자들이 모두 구석 벽을 향해 돌아가 있음',
+          apply() { props.chairs.forEach((c) => { c.rotation.y = -Math.PI * 0.75; }); },
+          reset() { props.chairs.forEach((c) => { c.rotation.y = c.userData.baseRotY; }); }
+        },
+        {
+          id: 'norm_bathtub', tier: 'normal', room: '화장실',
+          name: '화장실 욕조에 검은 물이 가득 차고 창백한 손이 솟아 있음',
+          apply() { props.tubBlackWater.visible = true; props.tubHand.visible = true; },
+          reset() { props.tubBlackWater.visible = false; props.tubHand.visible = false; }
+        },
+        {
+          id: 'norm_wardrobe', tier: 'normal', room: '안방',
+          name: '안방 옷장 문이 열리고 어둠 속에서 하얀 두 눈이 빛남',
+          apply() {
+            props.wardrobeDoorL.rotation.y = -0.65;
+            props.wardrobeDoorR.rotation.y = 0.65;
+            props.wardrobeEyes.visible = true;
+          },
+          reset() {
+            props.wardrobeDoorL.rotation.y = 0;
+            props.wardrobeDoorR.rotation.y = 0;
+            props.wardrobeEyes.visible = false;
+          }
+        },
+        {
+          id: 'norm_knives', tier: 'normal', room: '주방',
+          name: '주방 식칼들이 칼꽂이에서 빠져나와 공중에 떠 있음',
+          apply() {
+            props.knives.forEach((k, i) => {
+              k.position.set(-7.1, 1.55 + i * 0.14, -2.35 + i * 0.25);
+              k.rotation.z = Math.PI / 2;
+            });
+          },
+          update(dt, t) {
+            props.knives.forEach((k, i) => {
+              k.position.y = 1.55 + i * 0.14 + Math.sin(t * 2.5 + i) * 0.06;
+            });
+          },
+          reset() {
+            props.knives.forEach((k) => {
+              k.position.copy(k.userData.basePos);
+              k.rotation.set(0, 0, 0);
+            });
+          }
+        },
+        {
+          id: 'norm_painting', tier: 'normal', room: '거실',
+          name: '거실 풍경 액자가 일그러진 기괴한 얼굴로 바뀜',
+          apply() { props.paintMat.map = props.paintCreepyTex; props.paintMat.needsUpdate = true; },
+          reset() { props.paintMat.map = props.paintNormalTex; props.paintMat.needsUpdate = true; }
+        },
+        {
+          id: 'norm_hall_mirror', tier: 'normal', room: '현관 / 복도',
+          name: '복도 거울 안에 붉은 손자국과 기괴한 실루엣이 비침',
+          apply() { props.hallMirrorMat.map = props.hallMirrorCreepyTex; props.hallMirrorMat.needsUpdate = true; },
+          reset() { props.hallMirrorMat.map = props.hallMirrorNormalTex; props.hallMirrorMat.needsUpdate = true; }
+        },
+        {
+          id: 'norm_toilet', tier: 'normal', room: '화장실',
+          name: '화장실 변기에서 검은 안개가 피어오르며 뚜껑이 흔들림',
+          apply() { props.toiletMist.visible = true; },
+          update(dt, t) {
+            props.toiletLid.rotation.x = Math.sin(t * 22) * 0.12 - 0.12;
+            props.toiletMist.rotation.y = t * 1.4;
+          },
+          reset() {
+            props.toiletMist.visible = false;
+            props.toiletLid.rotation.x = 0;
+          }
+        },
+
+        // --- HARD (Stages 9-13): 7 anomalies ---
+        {
+          id: 'hard_clock', tier: 'hard', room: '현관 / 복도',
+          name: '복도 벽시계 바늘이 04:44에서 거꾸로 빠르게 회전함',
+          apply() {
+            props.clockHourPivot.rotation.z = -Math.PI * 0.66;
+          },
+          update(dt, t) {
+            props.clockMinPivot.rotation.z = t * 5.5;
+            props.clockHourPivot.rotation.z = t * 0.8;
+          },
+          reset() {
+            props.clockHourPivot.rotation.z = 0;
+            props.clockMinPivot.rotation.z = 0;
+          }
+        },
+        {
+          id: 'hard_mugs', tier: 'hard', room: '주방',
+          name: '주방 조리대 위 머그컵이 1개에서 5개로 늘어나 일렬 배치됨',
+          apply() { props.mugs.forEach((m) => { m.visible = true; }); },
+          reset() { props.mugs.forEach((m, i) => { m.visible = i === 0; }); }
+        },
+        {
+          id: 'hard_pillow', tier: 'hard', room: '안방',
+          name: '안방 침대 베개 1개가 사라지고 짙은 붉은 얼룩이 생김',
+          apply() { props.pillow2.visible = false; props.pillowBlood.visible = true; },
+          reset() { props.pillow2.visible = true; props.pillowBlood.visible = false; }
+        },
+        {
+          id: 'hard_books', tier: 'hard', room: '거실',
+          name: '거실 책장의 책 여러 권이 앞으로 크게 튀어나와 어지럽혀짐',
+          apply() {
+            props.books.forEach((b, i) => {
+              if (i % 3 === 0) {
+                b.position.x = b.userData.basePos.x + 0.18;
+                b.rotation.y = 0.25;
+              }
+            });
+          },
+          reset() {
+            props.books.forEach((b) => {
+              b.position.copy(b.userData.basePos);
+              b.rotation.set(0, 0, 0);
+            });
+          }
+        },
+        {
+          id: 'hard_towel', tier: 'hard', room: '화장실',
+          name: '화장실 흰 수건이 짙은 검붉은 핏빛으로 변함',
+          apply() { props.towelMat.color.setHex(0x5c0a0a); },
+          reset() { props.towelMat.color.setHex(0xf1f5f9); }
+        },
+        {
+          id: 'hard_cushion', tier: 'hard', room: '거실',
+          name: '거실 소파 위 쿠션이 TV 옆 바닥 구석으로 이동함',
+          apply() { props.cushionMesh.position.set(-2.65, 0.16, -2.05); },
+          reset() { props.cushionMesh.position.set(0.18, 0.56, -1.9); }
+        },
+        {
+          id: 'hard_microwave', tier: 'hard', room: '주방',
+          name: '주방 전자레인지 내부에 붉은 불이 켜지고 66:66이 표시됨',
+          apply() {
+            props.mwDispMat.map = props.mwDispCreepy;
+            props.mwDispMat.needsUpdate = true;
+            props.mwGlassMat.emissive.setHex(0x991111);
+            props.mwGlassMat.emissiveIntensity = 0.9;
+          },
+          reset() {
+            props.mwDispMat.map = props.mwDispNormal;
+            props.mwDispMat.needsUpdate = true;
+            props.mwGlassMat.emissive.setHex(0x000000);
+          }
+        },
+
+        // --- VERY HARD (Stages 14-15): 4 anomalies ---
+        {
+          id: 'vhard_shoes', tier: 'very_hard', room: '현관 / 복도',
+          name: '현관 신발장의 신발 한 켤레가 집 안쪽을 향해 180도 돌아서 있음',
+          apply() { props.shoesGroup.rotation.y = Math.PI / 2; },
+          reset() { props.shoesGroup.rotation.y = -Math.PI / 2; }
+        },
+        {
+          id: 'vhard_window', tier: 'very_hard', room: '거실',
+          name: '거실 큰 창문 어둠 속 구석에서 창백한 얼굴 실루엣이 엿보고 있음',
+          apply() { props.windowFace.visible = true; },
+          reset() { props.windowFace.visible = false; }
+        },
+        {
+          id: 'vhard_alarm', tier: 'very_hard', room: '안방',
+          name: '안방 협탁 알람시계가 90도 돌아가 있고 00:04로 깜빡임',
+          apply() {
+            props.alarmGroup.rotation.y = Math.PI / 2;
+            props.alarmScreenMat.map = props.alarmTexCreepy;
+            props.alarmScreenMat.needsUpdate = true;
+          },
+          update(dt, t) {
+            props.alarmScreenMat.opacity = Math.sin(t * 7) > 0 ? 1 : 0.3;
+          },
+          reset() {
+            props.alarmGroup.rotation.y = 0;
+            props.alarmScreenMat.map = props.alarmTexNormal;
+            props.alarmScreenMat.opacity = 1;
+            props.alarmScreenMat.needsUpdate = true;
+          }
+        },
+        {
+          id: 'vhard_sink', tier: 'very_hard', room: '화장실',
+          name: '화장실 세면대 거울 모서리에 작은 핏빛 손자국과 붉은 물방울이 떨어짐',
+          apply() {
+            props.bathMirrorMat.map = props.bathMirrorBloodTex;
+            props.bathMirrorMat.needsUpdate = true;
+            props.bloodDrop.visible = true;
+          },
+          update(dt, t) {
+            const cycle = (t * 0.85) % 1;
+            props.bloodDrop.position.y = 0.88 - cycle * 0.22;
+          },
+          reset() {
+            props.bathMirrorMat.map = props.bathMirrorNormalTex;
+            props.bathMirrorMat.needsUpdate = true;
+            props.bloodDrop.visible = false;
+          }
+        },
+      ];
+
+      // =========================================================================
+      // 8. GAME STATE & STAGE PROGRESSION
+      // =========================================================================
+      const state = {
+        phase: 'start', // 'start' | 'playing' | 'paused' | 'transition' | 'gameover' | 'victory'
+        stage: 1,
+        maxStage: 15,
+        stageElapsed: 0,
+        totalElapsed: 0,
+        usedAnomalyIds: new Set(),
+        safeHousesUsed: 0,
+        stageHasAnomaly: true,
+        pendingAnomaly: null,
+        activeAnomaly: null,
+        anomalySpawnTime: 5.5,
+        leverPullAnim: 0,
+      };
+
+      function getTierForStage(stage) {
+        if (stage <= 3) return { key: 'easy', label: '쉬움', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30' };
+        if (stage <= 8) return { key: 'normal', label: '보통', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/30' };
+        if (stage <= 13) return { key: 'hard', label: '어려움', cls: 'bg-orange-500/20 text-orange-300 border-orange-400/30' };
+        return { key: 'very_hard', label: '매우 어려움', cls: 'bg-red-500/25 text-red-300 border-red-400/40' };
+      }
+
+      function pickAnomalyForStage(stage) {
+        const tierKey = getTierForStage(stage).key;
+        const pool = ANOMALIES.filter((a) => a.tier === tierKey && !state.usedAnomalyIds.has(a.id));
+        if (pool.length === 0) return null;
+        return pool[Math.floor(Math.random() * pool.length)];
+      }
+
+      function resetAllAnomalies() {
+        ANOMALIES.forEach((a) => a.reset());
+        state.activeAnomaly = null;
+        state.pendingAnomaly = null;
+      }
+
+      function resetPlayerToSpawn() {
+        player.pos.set(0, 1.62, 5.2);
+        player.yaw = 0; // Looking North into the house
+        player.pitch = 0;
+        camera.position.copy(player.pos);
+      }
+
+      function setupStage(stageNum) {
+        resetAllAnomalies();
+        turnOffAllLights();
+        resetPlayerToSpawn();
+
+        state.stage = stageNum;
+        state.stageElapsed = 0;
+        state.leverPullAnim = 0;
+        props.leverPivot.rotation.x = 0;
+
+        // Stage 1 and 15 ALWAYS have an anomaly; stages 2-14 have ~20% chance (max 3 per run) of safe house
+        let isSafe = false;
+        if (stageNum >= 2 && stageNum <= 14 && state.safeHousesUsed < 3) {
+          if (Math.random() < 0.20) {
+            isSafe = true;
+            state.safeHousesUsed++;
+          }
+        }
+
+        if (isSafe) {
+          state.stageHasAnomaly = false;
+          state.pendingAnomaly = null;
+        } else {
+          const picked = pickAnomalyForStage(stageNum);
+          if (picked) {
+            state.stageHasAnomaly = true;
+            state.pendingAnomaly = picked;
+            state.usedAnomalyIds.add(picked.id);
+            // Strictly AFTER 5.0 seconds (5.2s ~ 7.0s)
+            state.anomalySpawnTime = 5.2 + Math.random() * 1.8;
+          } else {
+            state.stageHasAnomaly = false;
+            state.pendingAnomaly = null;
+          }
+        }
+
+        updateHUD();
+      }
+
+      function startNewGame() {
+        sound.init();
+        state.usedAnomalyIds.clear();
+        state.safeHousesUsed = 0;
+        state.totalElapsed = 0;
+        setupStage(1);
+        state.phase = 'playing';
+
+        document.getElementById('screen-start').classList.add('hidden');
+        document.getElementById('screen-gameover').classList.add('hidden');
+        document.getElementById('screen-victory').classList.add('hidden');
+        document.getElementById('screen-pause').classList.add('hidden');
+        document.getElementById('hud').classList.remove('hidden');
+        document.getElementById('crosshair').classList.remove('hidden');
+
+        requestPointerLockSafe();
+      }
+
+      function triggerGameOver(reason, detail = '') {
+        state.phase = 'gameover';
+        sound.playGameOverSting();
+        exitPointerLockSafe();
+
+        document.getElementById('hud').classList.add('hidden');
+        document.getElementById('crosshair').classList.add('hidden');
+        document.getElementById('interact-prompt').classList.remove('visible');
+        document.getElementById('gameover-reason').textContent = reason;
+        document.getElementById('gameover-detail').textContent = detail || `도달 단계: ${state.stage} / ${state.maxStage}`;
+        document.getElementById('screen-gameover').classList.remove('hidden');
+      }
+
+      function triggerVictory() {
+        state.phase = 'victory';
+        sound.playStageClear();
+        exitPointerLockSafe();
+
+        document.getElementById('hud').classList.add('hidden');
+        document.getElementById('crosshair').classList.add('hidden');
+        document.getElementById('interact-prompt').classList.remove('visible');
+
+        const mins = Math.floor(state.totalElapsed / 60);
+        const secs = Math.floor(state.totalElapsed % 60);
+        document.getElementById('victory-stats').innerHTML = `
+          <div>클리어 단계: <strong class="text-emerald-400">15 / 15</strong></div>
+          <div>총 소요 시간: <strong class="text-white">${mins}분 ${secs}초</strong></div>
+          <div>발견한 이상현상: <strong class="text-white">${state.usedAnomalyIds.size}종</strong></div>
+        `;
+        document.getElementById('screen-victory').classList.remove('hidden');
+      }
+
+      function advanceStageWithFade() {
+        state.phase = 'transition';
+        const fade = document.getElementById('fade-overlay');
+        fade.classList.add('active');
+        sound.playStageClear();
+
+        setTimeout(() => {
+          if (state.stage >= state.maxStage) {
+            fade.classList.remove('active');
+            triggerVictory();
+            return;
+          }
+          setupStage(state.stage + 1);
+          setTimeout(() => {
+            fade.classList.remove('active');
+            state.phase = 'playing';
+          }, 350);
+        }, 550);
+      }
+
+      // =========================================================================
+      // 9. FIRST-PERSON CONTROLS, COLLISION & RAYCAST INTERACTION
+      // =========================================================================
+      const player = {
+        pos: new THREE.Vector3(0, 1.62, 5.2),
+        yaw: 0,
+        pitch: 0,
+        speed: 3.1,
+        radius: 0.32,
+        bobTime: 0,
+        stepAccum: 0,
+      };
+
+      const keys = {};
+      let isPointerLocked = false;
+      let isMouseDragging = false;
+      let lastMouseX = 0;
+      let lastMouseY = 0;
+
+      function requestPointerLockSafe() {
+        try {
+          if (renderer.domElement.requestPointerLock) {
+            renderer.domElement.requestPointerLock();
+          }
+        } catch (e) {}
+      }
+
+      function exitPointerLockSafe() {
+        try {
+          if (document.pointerLockElement && document.exitPointerLock) {
+            document.exitPointerLock();
+          }
+        } catch (e) {}
+      }
+
+      document.addEventListener('pointerlockchange', () => {
+        isPointerLocked = document.pointerLockElement === renderer.domElement;
+      });
+
+      window.addEventListener('keydown', (e) => {
+        keys[e.code] = true;
+        if (e.code === 'Escape' && state.phase === 'playing') {
+          state.phase = 'paused';
+          exitPointerLockSafe();
+          document.getElementById('screen-pause').classList.remove('hidden');
+        } else if (e.code === 'KeyE' && state.phase === 'playing') {
+          tryInteract();
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        keys[e.code] = false;
+      });
+
+      renderer.domElement.addEventListener('mousedown', (e) => {
+        if (state.phase !== 'playing') return;
+        sound.init();
+        if (!isPointerLocked) {
+          requestPointerLockSafe();
+          isMouseDragging = true;
+          lastMouseX = e.clientX;
+          lastMouseY = e.clientY;
+        }
+        if (e.button === 0) {
+          tryInteract();
+        }
+      });
+
+      window.addEventListener('mouseup', () => {
+        isMouseDragging = false;
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (state.phase !== 'playing') return;
+        const sensitivity = 0.0022;
+        if (isPointerLocked) {
+          player.yaw -= e.movementX * sensitivity;
+          player.pitch -= e.movementY * sensitivity;
+        } else if (isMouseDragging) {
+          const dx = e.clientX - lastMouseX;
+          const dy = e.clientY - lastMouseY;
+          lastMouseX = e.clientX;
+          lastMouseY = e.clientY;
+          player.yaw -= dx * sensitivity * 1.4;
+          player.pitch -= dy * sensitivity * 1.4;
+        }
+        player.pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, player.pitch));
+      });
+
+      function collidesAt(nx, nz) {
+        const r = player.radius;
+        for (let i = 0; i < colliders.length; i++) {
+          const c = colliders[i];
+          if (nx + r > c.minX && nx - r < c.maxX && nz + r > c.minZ && nz - r < c.maxZ) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function getCurrentRoomName(x, z) {
+        if (z > 1.5 && x >= -2.0 && x <= 2.0) return '현관 / 복도';
+        if (z > 1.5 && x < -2.0) return '화장실';
+        if (x < -3.5) return '주방';
+        if (x > 3.5) return '안방';
+        return '거실';
+      }
+
+      // Raycaster for interaction
+      const raycaster = new THREE.Raycaster();
+      raycaster.far = 2.6;
+      let currentTarget = null;
+
+      function updateRaycaster() {
+        raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+        const hits = raycaster.intersectObjects(interactables, false);
+        const crosshair = document.getElementById('crosshair');
+        const prompt = document.getElementById('interact-prompt');
+        const titleEl = document.getElementById('interact-title');
+        const subEl = document.getElementById('interact-sub');
+
+        if (hits.length > 0) {
+          currentTarget = hits[0].object.userData.interact;
+          crosshair.classList.add('interactable');
+          prompt.classList.add('visible');
+          titleEl.textContent = currentTarget.title;
+
+          if (currentTarget.type === 'frontDoor' && state.stageElapsed < 8.0) {
+            const rem = Math.ceil(8.0 - state.stageElapsed);
+            subEl.textContent = `최소 8초간 집을 살펴보세요 (${rem}초 남음)`;
+          } else {
+            subEl.textContent = currentTarget.sub;
+          }
+        } else {
+          currentTarget = null;
+          crosshair.classList.remove('interactable');
+          prompt.classList.remove('visible');
+        }
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast-msg');
+        el.textContent = msg;
+        el.style.opacity = '1';
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 2200);
+      }
+
+      function tryInteract() {
+        if (!currentTarget || state.phase !== 'playing') return;
+
+        if (currentTarget.type === 'switch') {
+          setRoomLight(currentTarget.roomKey);
+          return;
+        }
+
+        if (currentTarget.type === 'lever') {
+          sound.playLeverPull();
+          props.leverPivot.rotation.x = 1.25;
+
+          if (state.stageElapsed < 5.0) {
+            triggerGameOver(
+              '이상현상이 발생하기 전(5초 이내)에 레버를 내렸습니다.',
+              `도달 단계: ${state.stage} / ${state.maxStage} · 이상현상은 반드시 5초 이후에 등장합니다.`
+            );
+            return;
+          }
+
+          if (state.activeAnomaly) {
+            advanceStageWithFade();
+          } else {
+            triggerGameOver(
+              '이상현상이 없는 평범한 집에서 레버를 내렸습니다.',
+              `도달 단계: ${state.stage} / ${state.maxStage} · 이상이 없을 때는 현관문으로 나가야 합니다.`
+            );
+          }
+          return;
+        }
+
+        if (currentTarget.type === 'frontDoor') {
+          if (state.stageElapsed < 8.0) {
+            showToast(`최소 8초간 집을 살펴보세요 (${Math.ceil(8.0 - state.stageElapsed)}초 남음)`);
+            return;
+          }
+          if (!state.activeAnomaly) {
+            advanceStageWithFade();
+          } else {
+            triggerGameOver(
+              `이상현상을 놓친 채 현관문을 열었습니다!`,
+              `놓친 이상현상 [${state.activeAnomaly.room}]: ${state.activeAnomaly.name}`
+            );
+          }
+        }
+      }
+
+      // =========================================================================
+      // 10. HUD & UI EVENT LISTENERS
+      // =========================================================================
+      function updateHUD() {
+        const diff = getTierForStage(state.stage);
+        document.getElementById('hud-stage').textContent = `단계 ${state.stage} / ${state.maxStage}`;
+        const diffEl = document.getElementById('hud-diff');
+        diffEl.textContent = diff.label;
+        diffEl.className = `text-xs font-bold px-2 py-0.5 rounded-md border ${diff.cls}`;
+
+        const lightName = activeLightRoom ? ROOMS[activeLightRoom].name : '없음';
+        document.getElementById('hud-light').textContent = `점등: ${lightName}`;
+      }
+
+      document.getElementById('btn-start').addEventListener('click', startNewGame);
+      document.getElementById('btn-retry').addEventListener('click', startNewGame);
+      document.getElementById('btn-victory-replay').addEventListener('click', startNewGame);
+
+      document.getElementById('btn-resume').addEventListener('click', () => {
+        document.getElementById('screen-pause').classList.add('hidden');
+        state.phase = 'playing';
+        requestPointerLockSafe();
+      });
+
+      document.getElementById('btn-pause-restart').addEventListener('click', startNewGame);
+
+      document.getElementById('btn-mute').addEventListener('click', () => {
+        const next = !sound.muted;
+        sound.setMuted(next);
+        document.getElementById('icon-sound-on').classList.toggle('hidden', next);
+        document.getElementById('icon-sound-off').classList.toggle('hidden', !next);
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // =========================================================================
+      // 11. MAIN ANIMATION LOOP
+      // =========================================================================
+      let lastTime = performance.now();
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+
+        if (state.phase === 'playing') {
+          state.stageElapsed += dt;
+          state.totalElapsed += dt;
+
+          // Spawn anomaly strictly after 5.0 seconds
+          if (state.stageHasAnomaly && !state.activeAnomaly && state.pendingAnomaly && state.stageElapsed >= state.anomalySpawnTime) {
+            state.activeAnomaly = state.pendingAnomaly;
+            state.activeAnomaly.apply();
+          }
+
+          // Update animated anomaly if active
+          if (state.activeAnomaly && state.activeAnomaly.update) {
+            state.activeAnomaly.update(dt, state.stageElapsed);
+          }
+
+          // Keyboard arrow turning fallback
+          if (keys['ArrowLeft']) player.yaw += 1.9 * dt;
+          if (keys['ArrowRight']) player.yaw -= 1.9 * dt;
+
+          // WASD Movement
+          const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+          const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+          const move = new THREE.Vector3();
+
+          if (keys['KeyW'] || keys['ArrowUp']) move.add(forward);
+          if (keys['KeyS'] || keys['ArrowDown']) move.sub(forward);
+          if (keys['KeyD']) move.add(right);
+          if (keys['KeyA']) move.sub(right);
+
+          let isMoving = false;
+          if (move.lengthSq() > 0) {
+            isMoving = true;
+            move.normalize().multiplyScalar(player.speed * dt);
+            const nx = player.pos.x + move.x;
+            const nz = player.pos.z + move.z;
+            if (!collidesAt(nx, player.pos.z)) player.pos.x = nx;
+            if (!collidesAt(player.pos.x, nz)) player.pos.z = nz;
+          }
+
+          // Subtle head-bob & footsteps
+          if (isMoving) {
+            player.bobTime += dt * 9.5;
+            player.stepAccum += dt;
+            if (player.stepAccum > 0.48) {
+              player.stepAccum = 0;
+              sound.playFootstep();
+            }
+          } else {
+            player.bobTime = 0;
+          }
+
+          const bobOffset = isMoving ? Math.sin(player.bobTime) * 0.035 : 0;
+          camera.position.set(player.pos.x, player.pos.y + bobOffset, player.pos.z);
+
+          // Apply yaw/pitch
+          const euler = new THREE.Euler(player.pitch, player.yaw, 0, 'YXZ');
+          camera.quaternion.setFromEuler(euler);
+
+          // Update HUD clock & room
+          const secs = Math.floor(state.stageElapsed);
+          const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+          const ss = String(secs % 60).padStart(2, '0');
+          document.getElementById('hud-clock').textContent = `00:${mm}:${ss}`;
+          document.getElementById('hud-room').textContent = `위치: ${getCurrentRoomName(player.pos.x, player.pos.z)}`;
+
+          updateRaycaster();
+        }
+
+        renderer.render(scene, camera);
+      }
+
+      window.onload = function () {
+        lastTime = performance.now();
+        requestAnimationFrame(animate);
+      };
+    })();
+  </script>
+</body>
+</html>
