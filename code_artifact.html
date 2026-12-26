@@ -241,6 +241,16 @@
         주의: 이상현상이 없는 집에서 레버를 내리거나, 5초가 지나기 전에 레버를 내리면 즉시 게임이 종료됩니다.
       </div>
 
+      <div class="bg-black/35 border border-white/10 rounded-xl p-4 mb-4 text-left">
+        <div class="flex items-center justify-between gap-3 mb-2">
+          <label for="sensitivity-range-start" class="text-sm font-semibold text-gray-200">마우스 감도</label>
+          <output id="sensitivity-value-start" class="text-xs font-mono-tech text-red-300">100%</output>
+        </div>
+        <input id="sensitivity-range-start" type="range" min="50" max="200" step="10" value="100"
+          class="w-full accent-red-500 cursor-pointer" aria-label="마우스 감도">
+        <p class="text-[11px] text-gray-500 mt-1.5">시점 회전 속도를 조절합니다. 설정은 이 브라우저에 저장됩니다.</p>
+      </div>
+
       <button id="btn-start" class="btn-horror w-full py-3.5 rounded-xl text-white font-bold text-base sm:text-lg tracking-wide cursor-pointer">
         게임 시작
       </button>
@@ -252,6 +262,14 @@
     <div class="w-full max-w-sm bg-[#10131c] border border-white/15 rounded-2xl p-6 text-center shadow-2xl">
       <h2 class="text-2xl font-bold text-white mb-2">일시 정지</h2>
       <p class="text-xs text-gray-400 mb-6">화면으로 돌아가 감시를 계속하세요.</p>
+      <div class="bg-black/35 border border-white/10 rounded-xl p-4 mb-4 text-left">
+        <div class="flex items-center justify-between gap-3 mb-2">
+          <label for="sensitivity-range-pause" class="text-sm font-semibold text-gray-200">마우스 감도</label>
+          <output id="sensitivity-value-pause" class="text-xs font-mono-tech text-red-300">100%</output>
+        </div>
+        <input id="sensitivity-range-pause" type="range" min="50" max="200" step="10" value="100"
+          class="w-full accent-red-500 cursor-pointer" aria-label="마우스 감도">
+      </div>
       <div class="flex flex-col gap-3">
         <button id="btn-resume" class="btn-horror w-full py-3 rounded-xl text-white font-bold cursor-pointer">계속하기</button>
         <button id="btn-pause-restart" class="btn-secondary w-full py-3 rounded-xl text-gray-200 font-semibold cursor-pointer">처음부터 다시 시작</button>
@@ -446,6 +464,54 @@
       }
 
       const sound = new SoundEngine();
+
+      // =========================================================================
+      // 1.5. PLAYER SETTINGS
+      // =========================================================================
+      const SETTINGS_STORAGE_KEY = 'midnight-anomaly-watch-settings-v1';
+      const settings = {
+        mouseSensitivity: 1,
+      };
+
+      function loadSettings() {
+        try {
+          const saved = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) || '{}');
+          const value = Number(saved.mouseSensitivity);
+          if (Number.isFinite(value)) {
+            settings.mouseSensitivity = Math.max(0.5, Math.min(2, value));
+          }
+        } catch (e) {
+          // Keep the default when storage is unavailable or corrupted.
+        }
+      }
+
+      function saveSettings() {
+        try {
+          localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+        } catch (e) {
+          // Settings still work for the current session if storage is blocked.
+        }
+      }
+
+      function syncSensitivityControls() {
+        const percent = `${Math.round(settings.mouseSensitivity * 100)}%`;
+        ['start', 'pause'].forEach((suffix) => {
+          const range = document.getElementById(`sensitivity-range-${suffix}`);
+          const value = document.getElementById(`sensitivity-value-${suffix}`);
+          if (range) range.value = String(Math.round(settings.mouseSensitivity * 100));
+          if (value) value.textContent = percent;
+        });
+      }
+
+      function setMouseSensitivity(percent) {
+        const value = Number(percent) / 100;
+        if (!Number.isFinite(value)) return;
+        settings.mouseSensitivity = Math.max(0.5, Math.min(2, value));
+        saveSettings();
+        syncSensitivityControls();
+      }
+
+      loadSettings();
 
       // =========================================================================
       // 2. PROCEDURAL CANVAS TEXTURES
@@ -1966,7 +2032,7 @@
 
       window.addEventListener('mousemove', (e) => {
         if (state.phase !== 'playing') return;
-        const sensitivity = 0.0022;
+        const sensitivity = 0.0022 * settings.mouseSensitivity;
         if (isPointerLocked) {
           player.yaw -= e.movementX * sensitivity;
           player.pitch -= e.movementY * sensitivity;
@@ -2113,6 +2179,14 @@
       });
 
       document.getElementById('btn-pause-restart').addEventListener('click', startNewGame);
+
+      document.getElementById('sensitivity-range-start').addEventListener('input', (e) => {
+        setMouseSensitivity(e.target.value);
+      });
+      document.getElementById('sensitivity-range-pause').addEventListener('input', (e) => {
+        setMouseSensitivity(e.target.value);
+      });
+      syncSensitivityControls();
 
       document.getElementById('btn-mute').addEventListener('click', () => {
         const next = !sound.muted;
