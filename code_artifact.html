@@ -1847,6 +1847,8 @@
         player.pos.set(0, 1.62, 5.2);
         player.yaw = 0; // Looking North into the house
         player.pitch = 0;
+        player.targetYaw = 0;
+        player.targetPitch = 0;
         camera.position.copy(player.pos);
       }
 
@@ -1966,6 +1968,8 @@
         pos: new THREE.Vector3(0, 1.62, 5.2),
         yaw: 0,
         pitch: 0,
+        targetYaw: 0,
+        targetPitch: 0,
         speed: 3.1,
         radius: 0.32,
         bobTime: 0,
@@ -2046,17 +2050,17 @@
         if (state.phase !== 'playing') return;
         const sensitivity = 0.0022 * settings.mouseSensitivity;
         if (isPointerLocked) {
-          player.yaw -= e.movementX * sensitivity;
-          player.pitch -= e.movementY * sensitivity;
+          player.targetYaw -= e.movementX * sensitivity;
+          player.targetPitch -= e.movementY * sensitivity;
         } else if (isMouseDragging) {
           const dx = e.clientX - lastMouseX;
           const dy = e.clientY - lastMouseY;
           lastMouseX = e.clientX;
           lastMouseY = e.clientY;
-          player.yaw -= dx * sensitivity * 1.4;
-          player.pitch -= dy * sensitivity * 1.4;
+          player.targetYaw -= dx * sensitivity * 1.4;
+          player.targetPitch -= dy * sensitivity * 1.4;
         }
-        player.pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, player.pitch));
+        player.targetPitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, player.targetPitch));
       });
 
       function collidesAt(nx, nz) {
@@ -2230,6 +2234,12 @@
           state.stageElapsed += dt;
           state.totalElapsed += dt;
 
+          // Smooth large mouse movements instead of snapping the camera to
+          // every input event. Exponential damping stays frame-rate aware.
+          const lookSmoothing = 1 - Math.exp(-18 * dt);
+          player.yaw += (player.targetYaw - player.yaw) * lookSmoothing;
+          player.pitch += (player.targetPitch - player.pitch) * lookSmoothing;
+
           // Spawn anomaly strictly after 5.0 seconds
           if (state.stageHasAnomaly && !state.activeAnomaly && state.pendingAnomaly && state.stageElapsed >= state.anomalySpawnTime) {
             state.activeAnomaly = state.pendingAnomaly;
@@ -2242,8 +2252,8 @@
           }
 
           // Keyboard arrow turning fallback
-          if (keys['ArrowLeft']) player.yaw += 1.9 * dt;
-          if (keys['ArrowRight']) player.yaw -= 1.9 * dt;
+          if (keys['ArrowLeft']) player.targetYaw += 1.9 * dt;
+          if (keys['ArrowRight']) player.targetYaw -= 1.9 * dt;
 
           // WASD Movement
           moveForward.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
